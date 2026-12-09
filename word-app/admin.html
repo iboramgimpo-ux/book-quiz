@@ -160,6 +160,7 @@ function AdminApp() {
   const [loadError, setLoadError] = useState("");
   const [progressError, setProgressError] = useState("");
   const [reloading, setReloading] = useState(false);
+  const [previewStudentId, setPreviewStudentId] = useState("");   // 학생 화면 미리보기에서 보고 있는 학생
 
   const loadProgress = async () => {
     try {
@@ -207,20 +208,76 @@ function AdminApp() {
     boxShadow: active ? "none" : "inset 0 0 0 2px #cdeaff",
   });
 
+  // 학생 화면 미리보기 열기: 학생을 지정하면 그 학생 화면으로, 아니면 목록 첫 학생(없으면 학생 없이)
+  const openPreview = (id) => {
+    const pick = id || previewStudentId || (allStudents[0] && allStudents[0].id) || "";
+    setPreviewStudentId(pick);
+    setTab("preview");
+  };
+
+  const tabBar = (
+    <div style={{ maxWidth:640, margin:"0 auto", padding:"16px 16px 0", display:"flex", gap:8, boxSizing:"border-box" }}>
+      <button style={tabBtn(tab === "links")} onClick={() => setTab("links")}>학생 링크</button>
+      <button style={tabBtn(tab === "records")} onClick={() => setTab("records")}>학생 기록</button>
+      <button style={tabBtn(tab === "preview")} onClick={() => openPreview()}>학생 화면</button>
+    </div>
+  );
+
+  // 학생 화면 탭: 관리자 화면 위에 학생 단어장을 그대로 띄웁니다 (저장 안 됨)
+  if (tab === "preview") {
+    return (
+      <div style={{ position:"fixed", inset:0, zIndex:60, background:"#eaf6ff", display:"flex", flexDirection:"column" }}>
+        <div style={{ background:"#fffdf8", borderBottom:"2px dashed #cdeaff", paddingBottom:12 }}>{tabBar}</div>
+        <PreviewPanel students={allStudents} studentId={previewStudentId} onChangeStudent={setPreviewStudentId} />
+      </div>
+    );
+  }
+
   return (
     <div>
-      <div style={{ maxWidth:640, margin:"0 auto", padding:"16px 16px 0", display:"flex", gap:8 }}>
-        <button style={tabBtn(tab === "links")} onClick={() => setTab("links")}>학생 링크</button>
-        <button style={tabBtn(tab === "records")} onClick={() => setTab("records")}>학생 기록</button>
-      </div>
+      {tabBar}
       {tab === "links"
-        ? <StudentLinksPanel allStudents={allStudents} loading={loading} loadError={loadError} progress={progress} progressError={progressError} onSaveCycle={saveCycle} />
+        ? <StudentLinksPanel allStudents={allStudents} loading={loading} loadError={loadError} progress={progress} progressError={progressError} onSaveCycle={saveCycle} onPreview={openPreview} />
         : <StudentRecordsPanel allStudents={allStudents} loading={loading} loadError={loadError} progress={progress} progressError={progressError} onReload={reload} reloading={reloading} />}
     </div>
   );
 }
 
-function StudentLinksPanel({ allStudents, loading, loadError, progress, progressError, onSaveCycle }) {
+// 학생이 보는 단어장 화면(word-app.html)을 미리보기 모드(?preview=1)로 띄웁니다.
+// 미리보기 모드에서는 학습 기록·진도·퀴즈 결과가 Firebase에 저장되지 않습니다.
+function PreviewPanel({ students, studentId, onChangeStudent }) {
+  const list = useMemo(() => {
+    return students.slice().sort((a, b) => (a.name || "").localeCompare(b.name || "", "ko"));
+  }, [students]);
+  const src = "word-app.html?preview=1" + (studentId ? "&student=" + encodeURIComponent(studentId) : "");
+  return (
+    <div style={{ flex:1, minHeight:0, display:"flex", flexDirection:"column" }}>
+      <div style={{ display:"flex", alignItems:"center", gap:8, padding:"8px 12px 10px", background:"#fffdf8", flexWrap:"wrap" }}>
+        <span style={{ fontFamily:"'Jua',sans-serif", fontSize:14, color:"#241f5e", flexShrink:0 }}>👀 학생 화면</span>
+        <select
+          value={studentId}
+          onChange={(e) => onChangeStudent(e.target.value)}
+          style={{ flex:1, minWidth:130, padding:"7px 8px", borderRadius:10, border:"2px solid #cdeaff", background:"#fff", color:"#241f5e", fontFamily:"'Gaegu',sans-serif", fontSize:15, outline:"none" }}
+        >
+          {list.length === 0 && <option value="">학생 없이 보기</option>}
+          {list.map((s) => (
+            <option key={s.id} value={s.id}>{(s.name || "(이름 없음)")}{s.school ? " · " + s.school : ""}</option>
+          ))}
+        </select>
+        <span style={{ fontSize:12, color:"#9C8F70", flexShrink:0 }}>미리보기 · 기록 저장 안 됨</span>
+      </div>
+      <iframe
+        key={src}
+        src={src}
+        title="학생 화면 미리보기"
+        allow="autoplay; fullscreen; encrypted-media; orientation-lock"
+        style={{ flex:1, width:"100%", minHeight:0, border:"none", display:"block", background:"#eaf6ff" }}
+      />
+    </div>
+  );
+}
+
+function StudentLinksPanel({ allStudents, loading, loadError, progress, progressError, onSaveCycle, onPreview }) {
   const [copiedId, setCopiedId] = useState(null);
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState({});
@@ -288,6 +345,8 @@ function StudentLinksPanel({ allStudents, loading, loadError, progress, progress
   // 링크 복사(남색)와 헷갈리지 않도록 주황색 계열
   const editBtn = { flexShrink:0, padding:"7px 10px", borderRadius:10, border:"none", fontSize:12, fontFamily:"'Jua',sans-serif", background:"#f59e0b", color:"#fff" };
   const cancelBtn = { flexShrink:0, padding:"7px 9px", borderRadius:10, border:"none", fontSize:12, fontFamily:"'Jua',sans-serif", background:"#eee", color:"#555" };
+  // 학생이 보는 화면 미리보기 (청록)
+  const previewBtn = { flexShrink:0, display:"flex", alignItems:"center", gap:4, padding:"8px 10px", borderRadius:10, border:"none", fontSize:13, fontFamily:"'Jua',sans-serif", background:"#0d9488", color:"#fff" };
 
   const renderActions = (s) => {
     const cyc = getCycle(progress[s.id]);
@@ -307,7 +366,8 @@ function StudentLinksPanel({ allStudents, loading, loadError, progress, progress
       );
     }
     return (
-      <div style={{ display:"flex", alignItems:"center", gap:8, flexShrink:0 }}>
+      <div style={{ display:"flex", alignItems:"center", gap:8, flexShrink:0, flexWrap:"wrap", justifyContent:"flex-end", marginLeft:"auto" }}>
+        <button onClick={() => onPreview(s.id)} style={previewBtn}>👀 화면</button>
         <button onClick={() => copyLink(s.id)} style={rowBtn(copiedId === s.id)}>
           {copiedId === s.id ? (<><IconCheck/> 복사됨</>) : "링크 복사"}
         </button>
@@ -324,6 +384,7 @@ function StudentLinksPanel({ allStudents, loading, loadError, progress, progress
       <h1 style={{ fontFamily:"'Jua',sans-serif", fontSize:22, margin:"4px 0 2px" }}>학생 링크 관리</h1>
       <p style={{ fontSize:14, color:"#4a4494", margin:"0 0 16px" }}>
         각 학생 옆 "링크 복사"를 누르면 그 학생 전용 그림 단어장 주소가 복사돼요. 오른쪽 바퀴 수는 "수정"으로 바로 고칠 수 있어요.
+        "👀 화면"을 누르면 그 학생이 보는 단어장 화면을 그대로 볼 수 있어요 (연습용이라 학습 기록은 저장되지 않아요).
       </p>
 
       <div style={{ position:"relative", marginBottom:14 }}>
@@ -354,7 +415,7 @@ function StudentLinksPanel({ allStudents, loading, loadError, progress, progress
             const grade = calcCurrentGrade(s.grade, s.joinDate);
             return (
               <div key={s.id} style={card}>
-                <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:8, padding:14 }}>
+                <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", gap:8, padding:14, flexWrap:"wrap" }}>
                   <div style={{ display:"flex", alignItems:"center", gap:8, minWidth:0 }}>
                     {siblings.length > 0 && (
                       <button

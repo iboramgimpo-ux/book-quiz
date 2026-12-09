@@ -34,14 +34,30 @@
   const pulse = document.getElementById('pulse');
   const welcomeLine = document.getElementById('welcome-line');
 
+  // ---------- 미리보기 모드 (관리자 화면에서 ?preview=1 로 열 때) ----------
+  // 관리자가 학생 화면을 그냥 보기 위한 모드입니다.
+  //   · Firebase(학습 기록·진도·퀴즈 결과)에 아무것도 쓰지 않습니다 (읽기만 함)
+  //   · 이 기기의 localStorage 도 건드리지 않고 메모리에만 둡니다 (관리자 폰에 기록이 남지 않게)
+  const PREVIEW = (() => { try { return new URLSearchParams(location.search).get('preview') === '1'; } catch (e) { return false; } })();
+  const memStore = {};
+  function storeGet(k) {
+    if (PREVIEW) return Object.prototype.hasOwnProperty.call(memStore, k) ? memStore[k] : null;
+    try { return localStorage.getItem(k); } catch (e) { return null; }
+  }
+  function storeSet(k, v) {
+    if (PREVIEW) { memStore[k] = v; return; }
+    try { localStorage.setItem(k, v); } catch (e) {}
+  }
+
   // ---------- 학생 식별 (관리자 페이지에서 만들어준 링크의 ?student= 값) ----------
   // 링크에 학생 값이 없거나, 등록되지 않은 값이면 단어장 대신 안내 화면만 보여줍니다.
   // 학생 식별: 링크의 ?student=... 가 기본. 홈 화면 앱으로 열었는데 주소에 학생 정보가 없으면 마지막으로 접속한 학생으로 복원
   const studentId = (() => {
     let id = new URLSearchParams(location.search).get('student') || null;
+    if (PREVIEW) return id;          // 미리보기: 주소에 있는 학생만 쓰고, 기억해 두지 않습니다
     try {
-      if (id) localStorage.setItem('dk_last_student', id);
-      else if (window.matchMedia && matchMedia('(display-mode: standalone)').matches) id = localStorage.getItem('dk_last_student') || null;
+      if (id) storeSet('dk_last_student', id);
+      else if (window.matchMedia && matchMedia('(display-mode: standalone)').matches) id = storeGet('dk_last_student') || null;
     } catch (e) {}
     return id;
   })();
@@ -67,6 +83,25 @@
 
   // 'ok' | 'invalid' | 'error'
   async function verifyStudent() {
+    if (PREVIEW) {
+      // 미리보기: 학생이 지정되어 있으면 이름만 읽어 오고, 못 읽어도 그냥 '학생'으로 엽니다.
+      if (studentId && typeof db !== 'undefined') {
+        try {
+          const [doc, pd] = await Promise.all([
+            db.collection('students').doc(studentId).get(),
+            db.collection('kv').doc(progDocId).get().catch(() => null),
+          ]);
+          if (doc.exists) studentName = doc.data().name || '학생';
+          if (pd && pd.exists) prog = pd.data();
+        } catch (e) { /* 읽기 실패해도 미리보기는 계속 */ }
+      }
+      if (!prog || typeof prog.cycle !== 'number') prog = { cycle: 1, maxIdx: -1, reachedEnd: false };  // 미리보기용(메모리에만)
+      progReadOk = true;
+      welcomeLine.textContent = (studentName && studentName !== '학생')
+        ? `${studentName} 학생, 안녕하세요! 단어를 터치하면 읽어줘요`
+        : '단어를 터치하면 읽어줘요';
+      return 'ok';
+    }
     if (!studentId || typeof db === 'undefined') return 'invalid';
     try {
       const [doc, pd] = await Promise.all([
@@ -130,6 +165,7 @@
   }
   function flushSave() {
     clearTimeout(saveTimer); saveTimer = null;
+    if (PREVIEW) { dirty = null; return; }      // 미리보기: 서버에 저장하지 않음
     if (!dirty || !progDocId) return;
     const data = dirty; dirty = null;
     db.collection('kv').doc(progDocId)
@@ -158,6 +194,7 @@
 
   // 처음 한 번만: 현재 몇 바퀴인지 학생이 직접 입력
   function askCycleIfNeeded() {
+    if (PREVIEW) return Promise.resolve();                     // 미리보기: 묻지도, 저장하지도 않음
     if (!progReadOk) return Promise.resolve();                 // 기록을 못 읽었으면 묻지 않음 (기존 기록 보호)
     if (prog && typeof prog.cycle === 'number') return Promise.resolve();
     let cycleDone; const cyclePromise = new Promise(r => { cycleDone = r; });
@@ -713,7 +750,7 @@
 
   (function loadDaily() {
     let loc = null;
-    try { loc = JSON.parse(localStorage.getItem(localKey) || 'null'); } catch (e) {}
+    try { loc = JSON.parse(storeGet(localKey) || 'null'); } catch (e) {}
     const t = todayStr(), p = prog || {};
     daily.goal = GOALS.includes(p.dailyGoal) ? p.dailyGoal : (loc && GOALS.includes(loc.goal) ? loc.goal : 0);
     const set = new Set();
@@ -745,7 +782,7 @@
     queueSave(Object.assign({
       dailyGoal: daily.goal, todayDate: daily.date, todayCodes: daily.codes.slice(), todayBatches: bs,
     }, extra || {}));
-    try { localStorage.setItem(localKey, JSON.stringify({ goal: daily.goal, date: daily.date, codes: daily.codes, batches: bs })); } catch (e) {}
+    try { storeSet(localKey, JSON.stringify({ goal: daily.goal, date: daily.date, codes: daily.codes, batches: bs })); } catch (e) {}
   }
   function rollDay() {
     const t = todayStr();
@@ -812,6 +849,7 @@
 
   // 처음 한 번: 하루 목표 고르기 (고를 때까지 닫을 수 없음)
   function askGoalIfNeeded() {
+    if (PREVIEW) { if (!daily.goal) { daily.goal = GOALS[0]; updateMyDkBtn(); } return; }   // 미리보기: 고르는 창 없이 10개로 시작
     if (daily.goal) return;
     const ov = makeOverlay();
     const box = el('div', 'dk-box');
@@ -1057,6 +1095,7 @@
     // 날짜가 바뀌면 새로 0부터 시작하고, 같은 날이면 계속 더함
     function commit() {
       const dS = answered - savedAnswered, dC = score - savedScore;
+      if (PREVIEW) return;                                       // 미리보기: 퀴즈 결과를 저장하지 않음
       if (dS <= 0 || !progDocId || isRetry) return;
       savedAnswered = answered; savedScore = score;
       const ref = db.collection('kv').doc(progDocId);
