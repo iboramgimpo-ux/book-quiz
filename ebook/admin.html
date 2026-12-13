@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>E-book Reader · 관리자</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;min-height:100%;background:#0c0e13;color:#e9ecf3;
+ font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+body{display:flex;align-items:flex-start;justify-content:center;padding:28px 18px 60px}
+.wrap{width:100%;max-width:480px}
+.head{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.mk{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#4a7dff,#7a5cff);
+ display:flex;align-items:center;justify-content:center;font-size:17px}
+h1{margin:0;font-size:16px;font-weight:800;letter-spacing:-.3px}
+h1 b{color:#7d9dff}
+.sub{font-size:12.5px;color:#6d778c;margin:0 0 22px 42px;line-height:1.6}
+.card{background:#141924;border:1px solid #232b3c;border-radius:14px;padding:20px 18px;margin-bottom:14px}
+h2{margin:0 0 14px;font-size:13.5px;font-weight:700;color:#b9c3d6}
+label{display:block;font-size:11.5px;color:#8791a6;margin:0 0 5px 2px;font-weight:600}
+input{width:100%;background:#0e121b;border:1px solid #2a3346;border-radius:10px;
+ color:#e9ecf3;font:inherit;font-size:15px;padding:11px 13px;margin-bottom:12px;outline:none}
+input:focus{border-color:#3f6fff}
+button{border:0;border-radius:10px;font:inherit;font-size:14px;font-weight:700;
+ padding:11px 16px;cursor:pointer;background:#3f6fff;color:#fff}
+button:disabled{background:#2a3550;color:#7c88a0;cursor:default}
+button.ghost{background:#232b3c;color:#c3cbd9}
+button.danger{background:#3a1b23;color:#ff9db0}
+button.sm{padding:7px 11px;font-size:12px;font-weight:600}
+.row{display:flex;gap:8px;align-items:center}
+.row input{margin-bottom:0}
+.err{color:#ff8098;font-size:12.5px;margin:10px 2px 0;min-height:17px}
+.ok{color:#63d68a;font-size:12.5px;margin:10px 2px 0;min-height:17px}
+.note{background:#101725;border-left:3px solid #3f6fff;border-radius:0 8px 8px 0;
+ padding:11px 13px;font-size:12.5px;line-height:1.7;color:#93a0b8;margin-top:12px}
+ul.users{list-style:none;margin:0 0 14px;padding:0}
+ul.users li{display:flex;align-items:center;gap:8px;padding:10px 0;
+ border-bottom:1px solid #1e2532;font-size:14px}
+ul.users li:last-child{border-bottom:0}
+ul.users .id{flex:1;font-family:ui-monospace,Menlo,monospace;font-size:13.5px}
+ul.users .tag{font-size:10px;background:#1b3766;color:#9dc0ff;border-radius:6px;padding:2px 6px}
+.hide{display:none!important}
+.foot{font-size:11.5px;color:#5b6479;text-align:center;line-height:1.7;margin-top:18px}
+</style></head><body>
+<div class="wrap">
+  <div class="head"><div class="mk">🔧</div><h1>E-book <b>Reader</b> 관리자</h1></div>
+  <p class="sub" id="subtitle">가족 계정을 만들고 목록 파일을 내려받습니다.</p>
+
+  <!-- ===== 1. 첫 설정 ===== -->
+  <div id="setup" class="card hide">
+    <h2>처음 설정</h2>
+    <p style="font-size:12.5px;color:#8b95ab;line-height:1.7;margin:0 0 16px">
+      관리자 비밀번호를 정해 주세요. 이 비밀번호는 여기서만 쓰고, 잊으면 되돌릴 수 없어요.<br>
+      그다음 확인을 위해 <b>지금 쓰는 가족 계정 하나</b>를 넣어 주세요.
+    </p>
+    <label>관리자 비밀번호</label>
+    <input id="apw1" type="password" autocomplete="new-password">
+    <label>한 번 더</label>
+    <input id="apw2" type="password" autocomplete="new-password">
+    <label>확인용 가족 아이디</label>
+    <input id="fid" value="family1" autocapitalize="none" spellcheck="false">
+    <label>그 계정의 비밀번호</label>
+    <input id="fpw" type="password" autocomplete="off" placeholder="예: boram-4821">
+    <button id="setupbtn" style="width:100%">설정하고 계정 관리 열기</button>
+    <div class="err" id="seterr"></div>
+  </div>
+
+  <!-- ===== 2. 로그인 ===== -->
+  <div id="login" class="card hide">
+    <h2>관리자 로그인</h2>
+    <label>관리자 비밀번호</label>
+    <input id="lpw" type="password" autocomplete="current-password">
+    <button id="loginbtn" style="width:100%">들어가기</button>
+    <div class="err" id="lerr"></div>
+  </div>
+
+  <!-- ===== 3. 계정 관리 ===== -->
+  <div id="panel" class="hide">
+    <div class="card">
+      <h2>계정 목록</h2>
+      <ul class="users" id="userlist"></ul>
+      <p style="font-size:11.5px;color:#6d778c;margin:0">
+        비밀번호는 여기 보이지 않아요. 잊었으면 지우고 새로 만들어 주세요.
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>계정 추가</h2>
+      <label>아이디</label>
+      <input id="nid" autocapitalize="none" spellcheck="false" placeholder="예: mom, dad, kid1">
+      <label>비밀번호</label>
+      <input id="npw" type="password" autocomplete="new-password" placeholder="8자 이상 권장">
+      <button id="addbtn" style="width:100%">추가</button>
+      <div class="err" id="adderr"></div>
+    </div>
+
+    <div class="card">
+      <h2>적용하기</h2>
+      <p style="font-size:12.5px;color:#8b95ab;line-height:1.7;margin:0 0 14px">
+        아래 버튼을 누르면 <b>users.js</b> 파일이 내려받아집니다.
+        GitHub 저장소에서 기존 <b>users.js</b> 를 지우고 이 파일로 바꿔 올리면 반영돼요.
+      </p>
+      <button id="dlbtn" style="width:100%">users.js 내려받기</button>
+      <div class="ok" id="dlok"></div>
+      <div class="note">
+        올리기 전까지는 새 계정으로 로그인되지 않아요.<br>
+        내려받은 파일에는 모든 계정의 잠금 정보가 들어 있어요. 아무에게나 주지 마세요.
+      </div>
+    </div>
+
+    <div class="card">
+      <button class="ghost" id="logoutbtn" style="width:100%">관리자 로그아웃</button>
+    </div>
+  </div>
+
+  <p class="foot">이 페이지 주소는 다른 사람에게 알려 주지 마세요.</p>
+</div>
+
+<script src="users.js"></script>
+<script>
+var ITER = window.ITER || 310000;
+var USERS = window.USERS || [];
+var CONTENT_KEY = null;   // ArrayBuffer(32)
+var WORKING = [];         // [{id, wrap:{salt,iv,data,tag}}]
+
+/* ---------- 암호 유틸 ---------- */
+function b64ToBuf(s){
+  var bin = atob(s), n = bin.length, u = new Uint8Array(n);
+  for (var i=0;i<n;i++) u[i] = bin.charCodeAt(i);
+  return u.buffer;
+}
+function bufToB64(buf){
+  var u = new Uint8Array(buf), s = "";
+  for (var i=0;i<u.length;i++) s += String.fromCharCode(u[i]);
+  return btoa(s);
+}
+function concat(a,b){
+  var u = new Uint8Array(a.byteLength + b.byteLength);
+  u.set(new Uint8Array(a), 0);
+  u.set(new Uint8Array(b), a.byteLength);
+  return u.buffer;
+}
+async function deriveKEK(pass, saltB64){
+  var base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass),
+    "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name:"PBKDF2", salt: b64ToBuf(saltB64), iterations: ITER, hash:"SHA-256" },
+    base, { name:"AES-GCM", length:256 }, false, ["encrypt","decrypt"]);
+}
+async function unwrapKey(wrap, pass){
+  var kek = await deriveKEK(pass, wrap.salt);
+  return crypto.subtle.decrypt(
+    { name:"AES-GCM", iv: b64ToBuf(wrap.iv), tagLength:128 },
+    kek, concat(b64ToBuf(wrap.data), b64ToBuf(wrap.tag)));
+}
+async function wrapKey(contentKey, pass){
+  var salt = crypto.getRandomValues(new Uint8Array(16));
+  var iv = crypto.getRandomValues(new Uint8Array(12));
+  var kek = await deriveKEK(pass, bufToB64(salt.buffer));
+  var out = await crypto.subtle.encrypt({ name:"AES-GCM", iv: iv }, kek, contentKey);
+  var u = new Uint8Array(out);
+  var ct = u.slice(0, u.length - 16);
+  var tag = u.slice(u.length - 16);
+  return {
+    salt: bufToB64(salt.buffer),
+    iv: bufToB64(iv.buffer),
+    data: bufToB64(ct.buffer),
+    tag: bufToB64(tag.buffer)
+  };
+}
+
+/* ---------- 화면 ---------- */
+function show(id){
+  ["setup","login","panel"].forEach(function(x){
+    document.getElementById(x).classList.toggle("hide", x !== id);
+  });
+}
+function hasAdmin(){ return USERS.some(function(u){ return u.id === "admin"; }); }
+function localAdmin(){
+  try{ var s = localStorage.getItem("ebr_admin"); return s ? JSON.parse(s) : null; }
+  catch(e){ return null; }
+}
+function saveLocalAdmin(w){ try{ localStorage.setItem("ebr_admin", JSON.stringify(w)); }catch(e){} }
+function allUsers(){
+  var list = USERS.slice();
+  var la = localAdmin();
+  if (la && !list.some(function(u){ return u.id === "admin"; })){
+    list.push({ id:"admin", salt:la.salt, iv:la.iv, data:la.data, tag:la.tag, local:true });
+  }
+  return list;
+}
+
+function renderList(){
+  var ul = document.getElementById("userlist");
+  ul.innerHTML = "";
+  WORKING.forEach(function(u, i){
+    var li = document.createElement("li");
+    var tag = u.id === "admin" ? '<span class="tag">관리자</span>' : "";
+    li.innerHTML = '<span class="id">' + u.id.replace(/[<>&]/g,"") + '</span>' + tag +
+      '<button class="sm danger" data-i="' + i + '">삭제</button>';
+    ul.appendChild(li);
+  });
+  ul.querySelectorAll("button[data-i]").forEach(function(btn){
+    btn.onclick = function(){
+      var i = +btn.getAttribute("data-i");
+      if (WORKING[i].id === "admin"){ alert("관리자 계정은 지울 수 없어요."); return; }
+      if (!confirm(WORKING[i].id + " 계정을 지울까요?\n(내려받아 올리기 전까지는 그대로예요)")) return;
+      WORKING.splice(i,1);
+      renderList();
+    };
+  });
+}
+
+/* ---------- 첫 설정 ---------- */
+document.getElementById("setupbtn").onclick = async function(){
+  var btn = this, err = document.getElementById("seterr");
+  err.textContent = "";
+  var a1 = document.getElementById("apw1").value;
+  var a2 = document.getElementById("apw2").value;
+  var fid = document.getElementById("fid").value.trim();
+  var fpw = document.getElementById("fpw").value;
+  if (a1.length < 6){ err.textContent = "관리자 비밀번호를 6자 이상으로 정해 주세요."; return; }
+  if (a1 !== a2){ err.textContent = "관리자 비밀번호가 서로 달라요."; return; }
+  var u = USERS.filter(function(x){ return x.id === fid; })[0];
+  if (!u){ err.textContent = "그런 가족 아이디가 없어요."; return; }
+  btn.disabled = true; btn.textContent = "확인 중…";
+  try{
+    CONTENT_KEY = await unwrapKey(u, fpw);
+  }catch(e){
+    err.textContent = "그 계정의 비밀번호가 맞지 않아요.";
+    btn.disabled = false; btn.textContent = "설정하고 계정 관리 열기";
+    return;
+  }
+  var adminWrap = await wrapKey(CONTENT_KEY, a1);
+  saveLocalAdmin(adminWrap);
+  WORKING = USERS.map(function(x){ return { id: x.id, wrap: {salt:x.salt, iv:x.iv, data:x.data, tag:x.tag} }; });
+  WORKING.push({ id: "admin", wrap: adminWrap });
+  btn.disabled = false; btn.textContent = "설정하고 계정 관리 열기";
+  show("panel"); renderList();
+  document.getElementById("dlok").textContent = "먼저 users.js 를 내려받아 GitHub 에 올려 주세요. 그래야 다음부터 관리자 비밀번호로 들어올 수 있어요.";
+};
+
+/* ---------- 로그인 ---------- */
+document.getElementById("loginbtn").onclick = async function(){
+  var btn = this, err = document.getElementById("lerr");
+  err.textContent = "";
+  var pw = document.getElementById("lpw").value;
+  if (!pw){ err.textContent = "비밀번호를 넣어 주세요."; return; }
+  var admin = allUsers().filter(function(x){ return x.id === "admin"; })[0];
+  if (!admin){ err.textContent = "관리자 계정이 없어요. 처음 설정을 다시 해 주세요."; return; }
+  btn.disabled = true; btn.textContent = "확인 중…";
+  try{
+    CONTENT_KEY = await unwrapKey(admin, pw);
+  }catch(e){
+    err.textContent = "관리자 비밀번호가 맞지 않아요.";
+    btn.disabled = false; btn.textContent = "들어가기";
+    return;
+  }
+  WORKING = allUsers().map(function(x){ return { id: x.id, wrap: {salt:x.salt, iv:x.iv, data:x.data, tag:x.tag} }; });
+  btn.disabled = false; btn.textContent = "들어가기";
+  document.getElementById("lpw").value = "";
+  show("panel"); renderList();
+};
+
+/* ---------- 계정 추가 ---------- */
+document.getElementById("addbtn").onclick = async function(){
+  var btn = this, err = document.getElementById("adderr");
+  err.textContent = "";
+  var id = document.getElementById("nid").value.trim().toLowerCase();
+  var pw = document.getElementById("npw").value;
+  if (!/^[a-z0-9_-]{3,20}$/.test(id)){
+    err.textContent = "아이디는 영문 소문자·숫자로 3~20자로 해 주세요."; return;
+  }
+  if (pw.length < 4){ err.textContent = "비밀번호를 4자 이상으로 해 주세요."; return; }
+  if (WORKING.some(function(u){ return u.id === id; })){
+    err.textContent = "이미 있는 아이디예요."; return;
+  }
+  btn.disabled = true; btn.textContent = "만드는 중…";
+  try{
+    var w = await wrapKey(CONTENT_KEY, pw);
+    WORKING.push({ id: id, wrap: w });
+    document.getElementById("nid").value = "";
+    document.getElementById("npw").value = "";
+    renderList();
+    document.getElementById("dlok").textContent = "추가했어요. 아래에서 users.js 를 내려받아 올려 주세요.";
+  }catch(e){
+    err.textContent = "만들지 못했어요. 다시 시도해 주세요.";
+  }
+  btn.disabled = false; btn.textContent = "추가";
+};
+
+/* ---------- 내려받기 ---------- */
+document.getElementById("dlbtn").onclick = function(){
+  var arr = WORKING.map(function(u){
+    return {
+      id: u.id,
+      salt: u.wrap.salt, iv: u.wrap.iv,
+      data: u.wrap.data, tag: u.wrap.tag
+    };
+  });
+  var text = "window.USERS = " + JSON.stringify(arr, null, 1) + ";\nwindow.ITER = " + ITER + ";\n";
+  var blob = new Blob([text], { type:"text/javascript" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "users.js";
+  document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  document.getElementById("dlok").textContent = "내려받았어요. GitHub 에서 기존 users.js 를 이 파일로 바꿔 올려 주세요.";
+};
+
+document.getElementById("logoutbtn").onclick = function(){
+  CONTENT_KEY = null; WORKING = [];
+  location.reload();
+};
+
+/* ---------- 시작 ---------- */
+(function(){
+  if (!USERS.length){
+    document.getElementById("subtitle").textContent = "users.js 를 불러오지 못했어요.";
+    return;
+  }
+  if (hasAdmin() || localAdmin()) show("login");
+  else { show("setup"); document.getElementById("apw1").focus(); }
+})();
+</script></body></html>
