@@ -140,6 +140,108 @@ function fmtDate(ts) {
   try { const d = ts.toDate(); return (d.getMonth() + 1) + "/" + d.getDate(); } catch (e) { return ""; }
 }
 function getCycle(p) { return p && typeof p.cycle === "number" ? p.cycle : null; }
+
+// ---------- 받아쓰기 기록 (word-app이 kv/dkprog_학생ID 문서에 저장) ----------
+const DICT_TOTALS = { "1": 171, "2": 328, "3": 503 };   // 단계별 전체 단어 수 (dictation.json 기준, 문서에 값이 없을 때만 사용)
+const DICT_LV_NAME = { "1": "1단계", "2": "2단계", "3": "3단계" };
+
+function dictLevels(p) {
+  const done = (p && p.dictLevelDone && typeof p.dictLevelDone === "object") ? p.dictLevelDone : {};
+  const totals = (p && p.dictTotals && typeof p.dictTotals === "object") ? p.dictTotals : {};
+  return ["1", "2", "3"].map((k) => {
+    const total = Number(totals[k]) || DICT_TOTALS[k] || 0;
+    const n = Array.isArray(done[k]) ? done[k].length : 0;
+    const capped = total ? Math.min(n, total) : n;
+    return { key: k, name: DICT_LV_NAME[k], done: capped, total, pct: total ? Math.round(capped / total * 100) : 0 };
+  });
+}
+function hasDictation(p) {
+  if (!p) return false;
+  const done = p.dictLevelDone;
+  if (done && typeof done === "object" && Object.keys(done).some((k) => Array.isArray(done[k]) && done[k].length > 0)) return true;
+  return Array.isArray(p.dictHistory) && p.dictHistory.length > 0;
+}
+function dictDayText(r) {
+  const day = String((r && r.day) || "");
+  const md = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Number(day.slice(5, 7)) + "/" + Number(day.slice(8, 10)) : "";
+  return (md + (r && r.t ? " " + r.t : "")).trim();
+}
+function dictWrongText(r) {
+  if (!r || !Array.isArray(r.wrong) || !r.wrong.length) return "";
+  const names = r.wrong.slice(0, 5).map((c) => String(WORD_NAMES[c] || c).toLowerCase());
+  return names.join(", ") + (r.wrong.length > 5 ? " 외 " + (r.wrong.length - 5) + "개" : "");
+}
+function dictHistText(r) {
+  if (!r || typeof r !== "object") return "";
+  const mode = r.mode === "type" ? "직접 쓰기" : "엄마 불러주기";
+  const lvTxt = DICT_LV_NAME[String(r.lv)] || (r.lv ? r.lv + "단계" : "");
+  const when = dictDayText(r);
+  const body = r.kind === "check"
+    ? (lvTxt ? lvTxt + " · " : "") + mode + " " + (r.right || 0) + "/" + (r.n || 0) + "점"
+    : (lvTxt ? lvTxt + " · " : "") + mode + " " + (r.n || 0) + "단어 완료";
+  return (when ? when + " · " : "") + body;
+}
+function dictSummaryText(p) {
+  const lv = dictLevels(p);
+  return lv.map((L) => L.name + " " + L.done + "/" + L.total).join(" · ");
+}
+
+// ---------- 주간 학습 현황: 한국 시간(Asia/Seoul) 기준 월요일 00:00 ~ 일요일 23:59 ----------
+function pad2(n) { return String(n).padStart(2, "0"); }
+function kstNowParts() {
+  const now = new Date();
+  const k = new Date(now.getTime() + now.getTimezoneOffset() * 60000 + 9 * 3600000);
+  return { y: k.getUTCFullYear(), m: k.getUTCMonth(), d: k.getUTCDate(), dow: k.getUTCDay() };
+}
+function dayKeyOf(ms) {
+  const d = new Date(ms);
+  return d.getUTCFullYear() + "-" + pad2(d.getUTCMonth() + 1) + "-" + pad2(d.getUTCDate());
+}
+// weekOffset: 0 = 이번 주, -1 = 지난주, 1 = 다음 주
+function weekInfo(weekOffset) {
+  const t = kstNowParts();
+  const start = Date.UTC(t.y, t.m, t.d) - ((t.dow + 6) % 7) * 86400000 + weekOffset * 7 * 86400000;
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const ms = start + i * 86400000;
+    const d = new Date(ms);
+    days.push({ key: dayKeyOf(ms), md: (d.getUTCMonth() + 1) + "/" + d.getUTCDate(), dow: "일월화수목금토"[d.getUTCDay()] });
+  }
+  return {
+    offset: weekOffset,
+    days,
+    keys: days.map((d) => d.key),
+    label: days[0].md + "(" + days[0].dow + ") ~ " + days[6].md + "(" + days[6].dow + ")",
+  };
+}
+function inWeek(list, keys) {
+  const set = new Set(keys);
+  return (Array.isArray(list) ? list : []).filter((e) => e && typeof e === "object" && set.has(String(e.day || "")));
+}
+function weekSummary(p, keys) {
+  const learn = inWeek(p && p.learnHistory, keys);
+  let quiz = inWeek(p && p.quizHistory, keys);
+  const dict = inWeek(p && p.dictHistory, keys);
+  // 예전 버전 기록 밖에 없으면(하루 합계만 저장) 이번 주 날짜일 때만 대표 1회로 보여 줍니다
+  if (!quiz.length && p && p.quizDay && keys.indexOf(String(p.quizDay)) >= 0 && (p.quizDaySolved || 0) > 0 && !Array.isArray(p.quizHistory)) {
+    quiz = [{ day: p.quizDay, kind: "quiz", n: p.quizDaySolved, right: p.quizDayCorrect || 0 }];
+  }
+  const dictDone = dict.filter((e) => e.kind === "done");
+  const dictCheck = dict.filter((e) => e.kind === "check");
+  const lvSets = { "1": 0, "2": 0, "3": 0 };
+  dictDone.forEach((e) => { const k = String(e.lv); if (lvSets[k] !== undefined) lvSets[k] += 1; });
+  return {
+    learnTimes: learn.length,
+    learnWords: learn.reduce((n, e) => n + (Number(e.n) || 0), 0),
+    quizRuns: quiz.filter((e) => e.kind !== "game").slice().reverse(),
+    gameRuns: quiz.filter((e) => e.kind === "game").slice().reverse(),
+    dictSets: lvSets,
+    dictTotalSets: dictDone.length,
+    dictWords: dictDone.reduce((n, e) => n + (Number(e.n) || 0), 0),
+    dictScores: dictCheck.slice().reverse().slice(0, 6).map((e) => (Number(e.right != null ? e.right : e.score) || 0) + "/" + (Number(e.n) || 0)),
+    any: learn.length + quiz.length + dictDone.length + dictCheck.length > 0,
+  };
+}
 const WORD_NAMES = {"ABOV":"above","ACCI":"accident","ACRO":"acrobat","ACT0":"act","ADD0":"add","ADDR":"address","ADUL":"adult","AIRP":"aeroplane","AIRT":"airport","ALLI":"alligator","ALPH":"alphabet","AMBU":"ambulance","ANCH":"anchor","ANGR":"angry","ANIM":"animal","ANKL":"ankle","ANT0":"ant","APE0":"ape","APPL":"apple","AQUA":"aquarium","ARM0":"arm","ARMA":"armadillo","ARRO":"arrow","ARTI":"artist","ASTR":"astronaut","ATHL":"athlete","AUDI":"audience","AUTH":"author","AVAL":"avalanche","BABY":"baby","BAC1":"back","BAC2":"back","BAKE":"bake","BALA":"balance","BALL":"ball","BALN":"balloon","BANA":"banana","BAND":"band","BANG":"bandage","BANK":"bank","BANP":"bank","BARB":"barbecue","BARN":"barn","BASE":"baseball","BASK":"basket","BAT1":"bat","BAT2":"bat","BATH":"bath","BATT":"battery","BEAC":"beach","BEAD":"beard","BEAK":"beak","BEAR":"bear","BEAV":"beaver","BED0":"bed","BEE0":"bee","BEET":"beetle","BEHI":"behind","BELL":"bell","BELO":"below","BELT":"belt","BERR":"berry","BETW":"between","BICY":"bicycle","BIG0":"big","BINO":"binoculars","BIRD":"bird","BIRT":"birthday","BITE":"bite","BLAC":"black","BLAN":"blanket","BLIN":"blind","BLOO":"blood","BLOS":"blossom","BLOU":"blouse","BLOW":"blow","BLUE":"blue","BOAT":"boat","BODY":"body","BONE":"bone","BOOK":"book","BOOM":"boomerang","BOTL":"bottle","BOTM":"bottom","BOWL":"bowl","BOX0":"box","BOY0":"boy","BRAI":"brain","BRAN":"branch","BREA":"bread","BREK":"break","BRFS":"breakfast","BRID":"bride","BRIG":"bridge","BROW":"brown","BRUS":"brush","BUCK":"bucket","BUD0":"bud","BUIL":"building","BUL1":"bulb","BUL2":"bulb","BULL":"bulldozer","BURG":"burglar","BURN":"burn","BUS0":"bus","BUTE":"butter","BUTF":"butterfly","BUTN":"button","BUTT":"button","BUY0":"buy","CABB":"cabbage","CABI":"cabin","CACT":"cactus","CALC":"calculator","CALE":"calendar","CAML":"camel","CAMM":"camera","CAMP":"camp","CAN0":"can","CAND":"candle","CANO":"canoe","CAP0":"cap","CAR0":"car","CARN":"carnation","CARP":"carpenter","CARR":"carrot","CARY":"carry","CASS":"cassette","CAST":"castle","CAT0":"cat","CATC":"catch","CATE":"caterpillar","CAUL":"cauliflower","CAVE":"cave","CENT":"centipede","CERE":"cereal","CHAI":"chair","CHAM":"chameleon","CHAP":"champion","CHAR":"chart","CHAS":"chase","CHEA":"cheap","CHEC":"check out","CHEE":"cheer","CHES":"cheese","CHET":"cheetah","CHEX":"chess","CHEZ":"chest","CHIC":"chicken","CHLD":"child","CHMN":"chimney","CHMP":"chimpanzee","CHN0":"chin","CHOC":"chocolate","CHOI":"choir","CHOO":"choose","CHOP":"chopsticks","CHUR":"church","CIRC":"circle","CITY":"city","CLAP":"clap","CLAW":"claw","CLEA":"clean","CLIF":"cliff","CLIM":"climb","CLOC":"clock","CLOT":"clothes","CLOU":"cloud","CLOW":"clown","COAT":"coat","COBW":"cobweb","COCK":"cockpit","COCO":"coconut","COCU":"cocoon","COFF":"coffee","COLD":"cold","COLO":"colour","COMP":"compact disc","COMT":"computer","COND":"conductor","CONE":"cone","CONT":"continent","COOK":"cook","CORN":"corner","COTN":"cotton","COTU":"count","COU1":"country","COU2":"countryside","COUS":"cousin","COW0":"cow","CRAB":"crab","CRAN":"crane","CRAW":"crawl","CRAY":"crayon","CRIC":"cricket","CROC":"crocodile","CROW":"crow","CROX":"crowd","CROY":"crown","CRUT":"crutch","CRY0":"cry","CUB0":"cub","CUBE":"cube","CUCU":"cucumber","CUP0":"cup","CUPB":"cupboard","CURT":"curtain","CURV":"curve","CUSH":"cushion","CUT0":"cut","DAFF":"daffodil","DAIS":"daisy","DAM0":"dam","DANC":"dance","DAND":"dandelion","DAY0":"day","DEAF":"deaf","DEER":"deer","DENT":"dentist","DESE":"desert","DESK":"desk","DESS":"dessert","DETE":"detective","DGRM":"diagram","DIA1":"diamond","DIA2":"diamond","DIAR":"diary","DICT":"dictionary","DIFF":"different","DINN":"dinner","DINO":"dinosaur","DIRT":"dirty","DISG":"disguise","DIVE":"dive","DOCT":"doctor","DOG0":"dog","DOLL":"doll","DOLP":"dolphin","DONK":"donkey","DOOR":"door","DOUB":"double","DOWN":"down","DRAG":"dragon","DRAN":"dragonfly","DRAW":"draw","DRAX":"drawer","DRE1":"dress","DRE2":"dress","DRIL":"drill","DRIN":"drink","DRIV":"drive","DRO1":"drop","DRO2":"drop","DRUM":"drum","DRY0":"dry","DUCK":"duck","DUMP":"dump truck","EAGL":"eagle","EAR0":"ear","EARH":"earth","EARQ":"earthquake","EASE":"easel","EAT0":"eat","EGG0":"egg","EIGH":"eight","ELBO":"elbow","ELEC":"electricity","ELEP":"elephant","EMPT":"empty","EMU0":"emu","ENGI":"engine","ENGR":"engineer","ENTR":"enter","ENVE":"envelope","ENVI":"environment","EQUA":"equal","EQUT":"equator","ESCA":"escalator","EXER":"exercise","EXIT":"exit","EXPE":"expensive","EXPL":"explode","EYE0":"eye","FABL":"fable","FACE":"face","FACT":"fact","FACY":"factory","FAIR":"fair","FALL":"fall","FAMI":"family","FAN0":"fan","FARM":"farm","FAST":"fast","FAT0":"fat","FEAT":"feather","FIGH":"fight","FILM":"film","FING":"finger","FINP":"fingerprint","FINS":"finish","FIRE":"fire","FIRN":"fire engine","FIRS":"first","FIRT":"first aid","FIS1":"fish","FIS2":"fish","FIVE":"five","FLAG":"flag","FLIP":"flipper","FLOA":"float","FLOO":"flood","FLOU":"flour","FLOW":"flower","FLUT":"flute","FLY1":"fly","FLY2":"fly","FOG0":"fog","FOLD":"fold","FOOD":"food","FOOT":"foot","FOP1":"football","FOP2":"american football","FORE":"forest","FORK":"fork","FOSS":"fossil","FOUN":"fountain","FOUR":"four","FOX0":"fox","FRIE":"friend","FROG":"frog","FRON":"front","FRUI":"fruit","FRYP":"frying pan","FULL":"full","FUR0":"fur","FURN":"furniture","GAME":"game","GARA":"garage","GARB":"rubbish","GARD":"garden","GATE":"gate","GEOG":"geography","GIAN":"giant","GIRA":"giraffe","GIRL":"girl","GIVE":"give","GLAS":"glass","GLES":"glasses","GLOB":"globe","GLOV":"glove","GLUE":"glue","GOAL":"goal","GOAT":"goat","GOGG":"goggles","GOLD":"gold","GOLE":"goldfish","GOLF":"golf","GOOS":"goose","GORI":"gorilla","GRAA":"grandparent","GRAE":"grape","GRAF":"grapefruit","GRAS":"grass","GRAZ":"grasshopper","GREE":"green","GROW":"grow","GUIT":"guitar","GYMN":"gymnast","HABI":"habitat","HAIR":"hair","HALF":"half","HAMM":"hammer","HAND":"hand","HANE":"handle","HANG":"hang","HANR":"hangar","HAPP":"happy","HARB":"harbour","HAT0":"hat","HAWK":"hawk","HEAD":"head","HEAL":"headlight","HEAR":"hearing aid","HEE1":"heart","HEE2":"heart","HEEA":"heavy","HEEL":"heel","HELI":"helicopter","HELM":"helmet","HELP":"help","HIBE":"hibernate","HIDE":"hide","HIGH":"high","HILL":"hill","HIP0":"hip","HIPP":"hippopotamus","HOLD":"hold","HOLE":"hole","HONE":"honey","HOOF":"hoof","HOP0":"hop","HOR1":"horn","HOR2":"horn","HORS":"horse","HOSP":"hospital","HOT0":"hot","HOTE":"hotel","HOUS":"house","HUG0":"hug","HUGE":"huge","HUND":"hundred","HURR":"hurricane","HYEN":"hyena","ICE0":"ice","ICEC":"ice cream","ICEG":"iceberg","ICIC":"icicle","IGLO":"igloo","IGUA":"iguana","IMAG":"imaginary","INJE":"injection","INJU":"injure","INSE":"insect","INSI":"inside","INST":"instrument","INVE":"invent","INVI":"invite","IRON":"iron","ISLA":"island","IVY0":"ivy","JACK":"jacket","JAGU":"jaguar","JAM0":"jam","JAR0":"jar","JAW0":"jaw","JEAN":"jeans","JELL":"jellyfish","JEWE":"jewel","JIGS":"jigsaw puzzle","JUDO":"judo","JUG0":"jug","JUGG":"juggle","JUIC":"juice","JUMP":"jump","KANG":"kangaroo","KARA":"karate","KEY0":"key","KICK":"kick","KING":"king","KISS":"kiss","KITC":"kitchen","KITE":"kite","KITT":"kitten","KNEE":"knee","KNEL":"kneel","KNIF":"knife","KNIG":"knight","KNIT":"knit","KNOC":"knock","KNOT":"knot","KOAL":"koala","LABO":"laboratory","LADD":"ladder","LADY":"ladybird","LAKE":"lake","LAMB":"lamb","LAMP":"lamp","LAND":"land","LARG":"large","LAUG":"laugh","LAWN":"lawn","LEAF":"leaf","LEFT":"left","LEG0":"leg","LEMO":"lemon","LEOP":"leopard","LETR":"letter","LETT":"lettuce","LIBR":"library","LICK":"lick","LIFE":"lifeboat","LIFT":"lift","LIH1":"light","LIH2":"light","LIHS":"lighthouse","LING":"lightning","LION":"lion","LIP0":"lip","LIQU":"liquid","LITR":"litter","LITT":"little","LIZA":"lizard","LOBS":"lobster","LOCK":"lock","LOG0":"log","LONG":"long","LOOK":"look","LOSE":"lose","LOVE":"love","LOW0":"low","LUGG":"luggage","LUNC":"lunch","LUNG":"lung","MACH":"machine","MAGA":"magazine","MAGI":"magic","MAGN":"magnet","MAGS":"magnifying glass","MAMM":"mammal","MAN0":"man","MAP0":"map","MARK":"market","MASK":"mask","MATC":"match","MATH":"mathematics","MEAL":"meal","MEAS":"measure","MEAT":"meat","MECH":"mechanic","MEDA":"medal","MEDI":"medicine","MEET":"meet","MELT":"melt","META":"metal","MICR":"microphone","MICS":"microscope","MICW":"microwave oven","MIDN":"midnight","MILK":"milk","MINE":"mine","MINR":"mineral","MIRR":"mirror","MIX0":"mix","MONE":"money","MONK":"monkey","MONS":"monster","MONT":"month","MOON":"moon","MOSQ":"mosque","MOST":"mosquito","MOTH":"moth","MOTO":"motorcycle","MOUN":"mountain","MOUS":"mouse","MOUT":"mouth","MOUZ":"moustache","MOVE":"move","MUD0":"mud","MUSC":"muscle","MUSE":"museum","MUSH":"mushroom","MUSI":"music","MUSN":"musician","NAIL":"nail","NARR":"narrow","NATR":"nature","NECK":"neck","NEED":"needle","NEST":"nest","NET0":"net","NEW0":"new","NEWS":"newspaper","NEWT":"newt","NIGH":"night","NINE":"nine","NOIS":"noise","NOON":"midday","NOSE":"nose","NUMB":"number","NURS":"nurse","NUT1":"nut","NUT2":"nut","OAR0":"oar","OCEA":"ocean","OCTO":"octopus","OFFI":"office","OIL0":"oil","OLD0":"old","ONE0":"one","ONIO":"onion","OPEN":"open","OPER":"opera","OPPO":"opposite","OPTO":"optician","ORA1":"orange","ORA2":"orange","ORAN":"orang-utan","ORCH":"orchard","ORCS":"orchestra","ORGA":"organ","OSTR":"ostrich","OTTE":"otter","OUTS":"outside","OVAL":"oval","OVEN":"oven","OVER":"over","OWL0":"owl","OYST":"oyster","PACK":"package","PAGE":"page","PAI1":"paint","PAI2":"paint","PAIR":"pair","PALA":"palace","PALM":"palm","PALT":"palm tree","PAND":"panda","PANT":"panther","PANZ":"trousers","PAPE":"paper","PARA":"parachute","PARE":"parent","PARK":"park","PARQ":"park","PARR":"parrot","PART":"party","PASS":"passenger","PATH":"path","PATI":"patient","PAW0":"paw","PAY0":"pay","PEA0":"pea","PEAC":"peach","PEAK":"peacock","PEAN":"peanut","PEAR":"pear","PEAV":"pearl","PEBB":"pebble","PEE1":"peel","PEE2":"peel","PELI":"pelican","PEN0":"pen","PENC":"pencil","PENG":"penguin","PEOP":"people","PEPP":"pepper","PET0":"pet","PETA":"petal","PHOG":"photograph","PHOT":"photographer","PIAN":"piano","PICN":"picnic","PICT":"picture","PIE0":"pie","PIG0":"pig","PIGE":"pigeon","PILE":"pile","PILL":"pillow","PILO":"pilot","PIN0":"pin","PINE":"pineapple","PINK":"pink","PIPE":"pipe","PIRA":"pirate","PLAE":"planet","PLAN":"plant","PLAS":"plastic","PLAT":"plate","PLH1":"play","PLH2":"play","PLUM":"plum","PLUR":"plumber","POCK":"pocket","POEM":"poem","POIN":"point","POLA":"polar bear","POLC":"police officer","POLI":"polish","POLL":"pollution","POND":"pond","PONY":"pony","POPP":"poppy","PORC":"porcupine","POST":"post office","POTA":"potato","POUR":"pour","PRES":"present","PRIC":"price","PRIN":"prince","PRIZ":"prize","PROB":"problem","PROP":"propeller","PUDD":"puddle","PULL":"pull","PUMP":"pump","PUNC":"puncture","PUPA":"pupa","PUPP":"puppet","PUPY":"puppy","PURP":"purple","PUSH":"push","PUZZ":"puzzle","PYRA":"pyramid","PYTH":"python","QUAT":"quarter","QUEE":"queen","QUES":"question","QUIC":"quick","QUIE":"quiet","QUIL":"quilt","QUIZ":"quiz","RABB":"rabbit","RACC":"raccoon","RACE":"race","RACR":"racing car","RADA":"radar","RADI":"radio","RAFT":"raft","RAIL":"railway","RAIN":"rain","RANF":"rainforest","RANW":"rainbow","RAT0":"rat","REAC":"reach","READ":"read","RECR":"recorder","RECT":"rectangle","RECY":"recycle","RED0":"red","REFR":"refrigerator","REPA":"repair","REPT":"reptile","RESC":"rescue","REST":"restaurant","RHIN":"rhinoceros","RHYM":"rhyme","RIBB":"ribbon","RICE":"rice","RIDD":"riddle","RIDE":"ride","RIGH":"right","RIN1":"ring","RIN2":"ring","RIVE":"river","ROAD":"road","ROBO":"robot","ROC1":"rock","ROC2":"rock","ROCT":"rocket","ROLL":"roll","ROOF":"roof","ROOM":"room","ROOT":"root","ROPE":"rope","ROSE":"rose","ROUN":"round","ROW1":"row","ROW2":"row","RUG0":"rug","RULE":"ruler","RUN0":"run","RUNW":"runway","SAD0":"sad","SADD":"saddle","SAI1":"sail","SAI2":"sail","SALA":"salad","SALT":"salt","SAME":"same","SAND":"sand","SANW":"sandwich","SATE":"satellite","SAUC":"saucepan","SAW0":"saw","SCA1":"scale","SCA2":"scale","SCAR":"scarf","SCHO":"school","SCIE":"scientist","SCIS":"scissors","SCOR":"scorpion","SCRA":"scratch","SCRE":"screw","SCRU":"scrub","SEA0":"sea","SEAG":"seagull","SEAH":"sea horse","SEAL":"seal","SEAS":"season","SEAT":"seat belt","SEAW":"seaweed","SEE0":"see","SEED":"seed","SEES":"seesaw","SELL":"sell","SENT":"sentence","SEVE":"seven","SEW0":"sew","SHAD":"shadow","SHAK":"shake","SHAP":"shape","SHAR":"share","SHAX":"shark","SHAZ":"sharp","SHEE":"sheep","SHEF":"shelf","SHEL":"shell","SHIP":"ship","SHIR":"shirt","SHOE":"shoe","SHOO":"short","SHOR":"shoulder","SHOU":"shout","SHOV":"shovel","SHOW":"shower","SHRI":"shrimp","SHUT":"shut","SIDE":"side","SING":"sing","SINK":"sink","SIT0":"sit","SIX0":"six","SKAT":"skate","SKBD":"skateboard","SKEL":"skeleton","SKI0":"ski","SKIN":"skin","SKIP":"skip","SKIR":"skirt","SKY0":"sky","SKYS":"skyscraper","SLED":"sledge","SLEE":"sleep","SLIC":"slice","SLID":"slide","SLOW":"slow","SMAL":"small","SMIL":"smile","SNAI":"snail","SNAK":"snake","SNOO":"snow","SNOW":"snowman","SOAP":"soap","SOCC":"soccer","SOCK":"sock","SOLI":"solid","SPAC":"space","SPAF":"spacecraft","SPAR":"sparrow","SPEL":"spell","SPID":"spider","SPIL":"spill","SPOO":"spoon","SPOR":"sport","SQAR":"square","SQAS":"squash","SQEZ":"squeeze","SQRL":"squirrel","STAB":"stable","STAM":"stamp","STAN":"stand","STAR":"star","STAS":"starfish","STAT":"start","STAX":"state","STEE":"steering wheel","STEM":"stem","STON":"stone","STOP":"stopwatch","STOR":"shop","STOY":"story","STRA":"strawberry","STRE":"stream","STRF":"street","STRI":"string","STRP":"stripe","SUBM":"submarine","SUBT":"subtract","SUGA":"sugar","SUM0":"sum","SUN0":"sun","SUNG":"sunglasses","SUPE":"supermarket","SWAN":"swan","SWIM":"swim","SWMM":"swimming pool","SWNG":"swing","SYNA":"synagogue","TABL":"table","TADP":"tadpole","TAIL":"tail","TALL":"tall","TAMB":"tambourine","TAXI":"taxi","TEA0":"tea","TEAC":"teacher","TEAM":"team","TEAS":"tear","TEAT":"tear","TELE":"telephone","TELS":"telescope","TELV":"television","TEMP":"temple","TEN0":"ten","TENN":"tennis","TENT":"tent","THEA":"theatre","THER":"thermometer","THIG":"thigh","THIN":"thin","THOR":"thorn","THRA":"thread","THRE":"three","THRO":"throat","THUM":"thumb","TICK":"ticket","TIE1":"tie","TIE2":"tie","TIGE":"tiger","TILE":"tile","TIME":"time","TIPT":"tiptoe","TIRE":"tired","TOAD":"toad","TOBO":"toboggan","TOE0":"toe","TOIL":"toilet","TOMA":"tomato","TONG":"tongue","TOOL":"tool","TOOT":"tooth","TOOX":"toothbrush","TOP0":"top","TORN":"tornado","TOUC":"toucan","TOWE":"towel","TOWN":"town","TOY0":"toy","TRAC":"tractor","TRAF":"traffic","TRAI":"train","TRAN":"transparent","TRAY":"tray","TREA":"treasure","TREE":"tree","TRIA":"triangle","TRIC":"trick","TRIL":"tricycle","TROP":"trophy","TRUC":"truck","TRUM":"trumpet","TRUN":"trunk","TSHI":"t-shirt","TUGB":"tugboat","TULI":"tulip","TUNN":"tunnel","TURK":"turkey","TURT":"turtle","TUSK":"tusk","TWIG":"twig","TWIN":"twin","TWO0":"two","UMBR":"umbrella","UNDE":"under","UNDR":"underwear","UNDS":"undress","UNIC":"unicorn","UNIV":"university","UP00":"up","VACU":"vacuum cleaner","VALL":"valley","VEGE":"vegetable","VEHI":"vehicle","VET0":"vet","VIDE":"video tape","VILL":"village","VINE":"vine","VIOL":"violin","VOLC":"volcano","VULT":"vulture","WAGO":"wagon","WAIT":"waiter","WALK":"walk","WALL":"wallaby","WALT":"wallet","WALU":"walrus","WASH":"wash","WAT1":"watch","WAT2":"watch","WATE":"water","WATF":"waterfall","WATL":"water lily","WATM":"watermelon","WAV1":"wave","WAV2":"wave","WEAR":"wear","WEAT":"weather","WEDD":"wedding","WEEK":"week","WEIG":"weigh","WET0":"wet","WHAL":"whale","WHEA":"wheat","WHEE":"wheel","WHLB":"wheelbarrow","WHLC":"wheelchair","WHSK":"whiskers","WHSP":"whisper","WHST":"whistle","WHTE":"white","WIDE":"wide","WIND":"wind","WINE":"windmill","WINF":"window","WING":"wing","WIRE":"wire","WITC":"witch","WIZA":"wizard","WOLF":"wolf","WOMA":"woman","WOOD":"wood","WOOL":"wool","WORL":"world","WORM":"worm","WRIN":"wrinkle","WRIS":"wrist","WRIT":"write","XRAY":"x-ray","XYLO":"xylophone","YACH":"yacht","YAWN":"yawn","YEAR":"year","YELL":"yellow","YOGU":"yoghurt","YOLK":"yolk","YOUN":"young","ZEBR":"zebra","ZERO":"zero","ZIPP":"zipper","ZOO0":"zoo"};
 function recordText(p) {
   const cyc = getCycle(p);
@@ -467,16 +569,76 @@ function StudentLinksPanel({ allStudents, loading, loadError, progress, progress
   );
 }
 
+function WeekBlock({ p, week }) {
+  const s = weekSummary(p, week.keys);
+  const levels = dictLevels(p);
+  const anyDict = hasDictation(p);
+  const muted = { color:"#b8b2a0" };
+  const rowStyle = { display:"grid", gridTemplateColumns:"58px 1fr", columnGap:6, alignItems:"baseline", fontSize:13, lineHeight:1.6 };
+  const labStyle = { color:"#9C8F70", fontSize:12, whiteSpace:"nowrap" };
+  const valStyle = { color:"#241f5e", minWidth:0, wordBreak:"keep-all" };
+  const scoreList = (runs) => {
+    const all = runs.map((e) => (Number(e.right) || 0) + "/" + (Number(e.n) || 0));
+    return all.length > 6 ? all.slice(-6).join(" · ") + " 외 " + (all.length - 6) + "회" : all.join(" · ");
+  };
+  const shortLabel = week.days[0].md + "~" + week.days[6].md;
+  return (
+    <div style={{ marginTop:8, paddingTop:8, borderTop:"1px dashed #e2eef8" }}>
+      {!s.any ? (
+        <p style={{ margin:0, fontSize:12, color:"#b8b2a0" }}>📅 {shortLabel} 기록 없음</p>
+      ) : (
+        <div>
+          <div style={rowStyle}>
+            <span style={labStyle}>학습 완료</span>
+            <span style={valStyle}>{s.learnTimes ? s.learnTimes + "회 · " + s.learnWords + "단어" : <span style={muted}>없음</span>}</span>
+          </div>
+          <div style={rowStyle}>
+            <span style={labStyle}>퀴즈</span>
+            <span style={valStyle}>{s.quizRuns.length ? scoreList(s.quizRuns) : <span style={muted}>없음</span>}</span>
+          </div>
+          {s.gameRuns.length > 0 && (
+            <div style={rowStyle}>
+              <span style={labStyle}>게임</span>
+              <span style={valStyle}>{scoreList(s.gameRuns)}</span>
+            </div>
+          )}
+          <div style={rowStyle}>
+            <span style={labStyle}>받아쓰기</span>
+            <span style={valStyle}>
+              {s.dictTotalSets
+                ? "1단계 " + s.dictSets["1"] + "묶음 · 2단계 " + s.dictSets["2"] + "묶음 · 3단계 " + s.dictSets["3"] + "묶음"
+                : <span style={muted}>없음</span>}
+              {s.dictScores.length > 0 && <span style={{ fontSize:12, color:"#0d9488" }}>{" · 채점 " + s.dictScores.join(" · ")}</span>}
+            </span>
+          </div>
+        </div>
+      )}
+      {anyDict && (
+        <p style={{ margin:"3px 0 0", fontSize:12, color:"#9C8F70" }}>
+          {"✍️ 전체 " + levels.map((L) => L.name + " " + L.done + "/" + L.total).join(" · ")}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function StudentRecordsPanel({ allStudents, loading, loadError, progress, progressError, onReload, reloading }) {
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState("recent");   // name | recent
+  const [weekOffset, setWeekOffset] = useState(0);   // 0 = 이번 주(월~일), -1 = 지난주 ...
+  const week = useMemo(() => weekInfo(weekOffset), [weekOffset]);
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     const list = allStudents
       .filter((s) => !q || (s.name || "").toLowerCase().includes(q))
       .map((s) => ({ s, p: progress[s.id] }));
-    const t = (r) => { try { return r.p.updatedAt.toMillis(); } catch (e) { return 0; } };
+    const t = (r) => {
+      let v = 0;
+      try { v = r.p.updatedAt.toMillis(); } catch (e) {}
+      try { const a = r.p.dictAt; if (a && typeof a.toMillis === "function") v = Math.max(v, a.toMillis()); } catch (e) {}
+      return v;
+    };
     list.sort((a, b) =>
       sortBy === "recent"
         ? (t(b) - t(a)) || (a.s.name || "").localeCompare(b.s.name || "", "ko")
@@ -485,6 +647,7 @@ function StudentRecordsPanel({ allStudents, loading, loadError, progress, progre
   }, [allStudents, progress, search, sortBy]);
 
   const entered = allStudents.filter((s) => getCycle(progress[s.id]) !== null).length;
+  const navBtn = { flexShrink:0, padding:"6px 9px", borderRadius:10, border:"none", background:"#fff", boxShadow:"inset 0 0 0 2px #cdeaff", color:"#4a4494", fontFamily:"'Jua',sans-serif", fontSize:12.5 };
   const chip = (active) => ({
     padding:"6px 12px", borderRadius:999, border:"none", fontSize:13, fontFamily:"'Jua',sans-serif",
     background: active ? "#241f5e" : "#fff", color: active ? "#fff" : "#4a4494", boxShadow: active ? "none" : "inset 0 0 0 2px #cdeaff",
@@ -509,9 +672,24 @@ function StudentRecordsPanel({ allStudents, loading, loadError, progress, progre
           style={{ width:"100%", padding:"11px 14px 11px 38px", borderRadius:12, border:"2px solid #cdeaff", outline:"none", background:"#fff" }}
         />
       </div>
-      <div style={{ display:"flex", gap:6, marginBottom:14 }}>
+      <div style={{ display:"flex", gap:6, marginBottom:8 }}>
         <button style={chip(sortBy === "name")} onClick={() => setSortBy("name")}>이름순</button>
         <button style={chip(sortBy === "recent")} onClick={() => setSortBy("recent")}>최근 학습순</button>
+      </div>
+
+      {/* 주간 선택: 한국 시간 월요일~일요일 기준. 카드 안의 주간 기록이 이 주를 따릅니다. */}
+      <div style={{ display:"flex", alignItems:"center", gap:6, marginBottom:14 }}>
+        <button onClick={() => setWeekOffset(weekOffset - 1)} style={navBtn} aria-label="지난주">‹</button>
+        <div style={{ flex:1, minWidth:0, textAlign:"center", padding:"6px 8px", borderRadius:10, background:"#fff", boxShadow:"inset 0 0 0 2px #cdeaff", fontSize:13, color:"#241f5e", fontFamily:"'Jua',sans-serif", whiteSpace:"nowrap", overflow:"hidden", textOverflow:"ellipsis" }}>
+          {(weekOffset === 0 ? "이번 주 · " : "") + week.label}
+        </div>
+        {weekOffset !== 0 && <button onClick={() => setWeekOffset(0)} style={navBtn}>이번 주</button>}
+        <button
+          onClick={() => setWeekOffset(Math.min(0, weekOffset + 1))}
+          disabled={weekOffset >= 0}
+          style={{ ...navBtn, opacity: weekOffset >= 0 ? 0.45 : 1, cursor: weekOffset >= 0 ? "default" : "pointer" }}
+          aria-label="다음 주"
+        >›</button>
       </div>
 
       {progressError && <p style={{ fontSize:12, color:"#e0483e", margin:"0 0 10px" }}>{progressError}</p>}
@@ -531,7 +709,7 @@ function StudentRecordsPanel({ allStudents, loading, loadError, progress, progre
             const pct = hasStudy && total ? Math.min(100, Math.round(((p.maxIdx + 1) / total) * 100)) : 0;
             const when = p ? fmtDate(p.updatedAt) : "";
             return (
-              <div key={s.id} style={{ background:"#fffdf8", border:"2px solid #cdeaff", borderRadius:14, padding:"12px 14px", opacity: text ? 1 : 0.6 }}>
+              <div key={s.id} style={{ background:"#fffdf8", border:"2px solid #cdeaff", borderRadius:14, padding:"12px 14px", opacity: (text || hasDictation(p)) ? 1 : 0.6 }}>
                 <div style={{ display:"flex", alignItems:"baseline", justifyContent:"space-between", gap:8 }}>
                   <span style={{ fontSize:16, fontWeight:700 }}>{s.name || "(이름 없음)"}</span>
                   {when && <span style={{ fontSize:12, color:"#9C8F70" }}>마지막 학습 {when}</span>}
@@ -547,6 +725,7 @@ function StudentRecordsPanel({ allStudents, loading, loadError, progress, progre
                     <p style={{ margin:"4px 0 0", fontSize:12, color:"#9C8F70" }}>{p.maxIdx + 1} / {total}단어 ({pct}%)</p>
                   </div>
                 ) : null}
+                <WeekBlock p={p} week={week} />
               </div>
             );
           })}

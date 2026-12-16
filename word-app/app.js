@@ -813,6 +813,8 @@
       const end = daily.codes.length;
       daily.batches.push([end - daily.goal, end]); daily.lastEnd = end;
       saveDaily(); updateMyDkBtn();
+      // 관리자 주간 현황용: 오늘 몇 번째 목표를 마쳤는지(학습 완료 횟수 · 완료 단어 수)
+      progAppend('learnHistory', { day: todayStr(), t: clockStr(), n: daily.goal, batch: daily.batches.length });
       // 자동재생 중에는 끊지 않고 계속 재생 → 자동재생을 끄거나 목록으로 나갈 때 안내를 띄움
       if (inPlayer && autoMode) daily.pending = true; else showDoneModal();
     }
@@ -1113,6 +1115,18 @@
       }).catch(() => { savedAnswered -= dS; savedScore -= dC; });
     }
     const closeQuiz = () => { commit(); try { qa.pause(); } catch (e) {} ov.remove(); };
+    // 한 판을 끝까지 풀었을 때 그 회차의 점수를 날짜별로 남깁니다 (관리자 주간 현황용).
+    //  '틀린 문제 다시 풀기'는 새 회차로 세지 않습니다.
+    let runSaved = false;
+    function recordRun() {
+      if (runSaved || isRetry) return;
+      runSaved = true;
+      progAppend('quizHistory', {
+        day: todayStr(), t: clockStr(),
+        kind: (count >= GAME_N ? 'game' : 'quiz'),
+        n: qs.length, right: score,
+      });
+    }
 
     function speaker(src, big) {
       const b = el('button', 'qz-spk' + (big ? ' big' : ''), '🔊');
@@ -1217,6 +1231,7 @@
     function finish() {
       try { qa.pause(); } catch (e) {}
       commit();
+      recordRun();
       ov.innerHTML = '';
       const box = el('div', 'qz res');
       box.appendChild(el('div', 'dk-emoji', score >= 4 ? '🏆' : score >= 2 ? '👍' : '💪'));
@@ -1303,6 +1318,161 @@
       .then(function (d) { dictData = d; return d; });
   }
 
+  // ---------- 받아쓰기 기록을 서버에도 저장 (kv 컬렉션의 dkprog_학생ID 문서) ----------
+  //  · 이 기기의 localStorage(dk_dict_학생ID)와 함께, 단계별로 끝낸 단어 코드 목록을 서버에 남깁니다.
+  //    그래서 다른 기기에서 같은 링크로 들어와도 하던 곳부터 이어서 할 수 있습니다.
+  //  · 채점 점수와 완료 기록은 dictHistory 에 쌓고, 관리자 화면(admin.html)의 주간 현황이 읽습니다.
+  //  · 미리보기(?preview=1)에서는 서버에 아무것도 쓰지 않습니다.
+  function clockStr() {
+    const d = new Date();
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+  // 기록 배열은 오래된 것부터 덜어냅니다 (35일치 · 최대 600개). 날짜는 'YYYY-MM-DD' 라 문자열 비교로 정렬됩니다.
+  function histPrune(list) {
+    const d = new Date(); d.setDate(d.getDate() - 34);
+    const cutoff = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    return (Array.isArray(list) ? list : [])
+      .filter(function (e) { return e && typeof e === 'object' && String(e.day || '') >= cutoff; })
+      .slice(0, 600);
+  }
+  function dictTotalsMap() {
+    const m = {};
+    DICT_LEVELS.forEach(function (LV) {
+      const list = (dictData && dictData[String(LV.n)]) || null;
+      if (list) m[String(LV.n)] = list.length;
+    });
+    return m;
+  }
+  function dictCanSync() { return !!progDocId && typeof db !== 'undefined'; }
+
+  // 서버 기록에 합치기: opt = { addDone:{lv:[코드]}, resetLv:[lv], words:완료단어수, record:{...} }
+  //  읽고-고쳐-쓰기를 한 트랜잭션으로 해서, 두 기기에서 동시에 해도 목록이 사라지지 않습니다.
+  async function dictSync(opt) {
+    if (PREVIEW || !dictCanSync()) return false;
+    opt = opt || {};
+    const ref = db.collection('kv').doc(progDocId);
+    const day = todayStr();
+    try {
+      await db.runTransaction(async function (tx) {
+        const snap = await tx.get(ref);
+        const d = (snap && snap.exists) ? (snap.data() || {}) : {};
+        const done = {};
+        DICT_LEVELS.forEach(function (LV) {
+          const k = String(LV.n);
+          done[k] = (d.dictLevelDone && Array.isArray(d.dictLevelDone[k])) ? d.dictLevelDone[k].slice(0, 1200) : [];
+        });
+        if (opt.addDone) {
+          Object.keys(opt.addDone).forEach(function (k) {
+            if (!done[k]) done[k] = [];
+            const set = new Set(done[k]);
+            (opt.addDone[k] || []).forEach(function (c) { set.add(c); });
+            done[k] = Array.from(set);
+          });
+        }
+        if (opt.resetLv) opt.resetLv.forEach(function (n) { done[String(n)] = []; });
+        const data = {
+          name: studentName,
+          total: words.length,
+          updatedAt: FV.serverTimestamp(),   // 관리자 '최근 학습순' 정렬 기준 (받아쓰기도 학습으로 칩니다)
+          dictLevelDone: done,
+          dictDone: DICT_LEVELS.reduce(function (n, LV) { return n + done[String(LV.n)].length; }, 0),
+          dictAt: FV.serverTimestamp(),
+        };
+        const totals = dictTotalsMap();
+        if (Object.keys(totals).length) data.dictTotals = totals;
+        if (opt.record) {
+          const hist = Array.isArray(d.dictHistory) ? d.dictHistory.slice() : [];
+          hist.unshift(opt.record);
+          data.dictHistory = histPrune(hist);
+          data.dictLast = opt.record;
+          data.dictDay = day;
+          data.dictDayWords = (d.dictDay === day ? (Number(d.dictDayWords) || 0) : 0) + (Number(opt.words) || 0);
+        }
+        if (opt.resetLv) {
+          const ra = (d.dictResetAt && typeof d.dictResetAt === 'object') ? Object.assign({}, d.dictResetAt) : {};
+          opt.resetLv.forEach(function (n) { ra[String(n)] = Date.now(); });
+          data.dictResetAt = ra;
+        }
+        tx.set(ref, data, { merge: true });
+      });
+      return true;
+    } catch (e) {
+      return false;   // 이 기기 localStorage에는 이미 남아 있으므로, 다음 기록 때 다시 합쳐집니다
+    }
+  }
+
+  // 서버 기록 받아오기: 다른 기기에서 끝낸 단어를 이 기기 목록에 합칩니다.
+  //  (이 기기에만 있는 단어는 서버로 올려 두 기기를 같은 상태로 맞춥니다. 미리보기는 읽기만.)
+  async function dictPull() {
+    if (!dictCanSync()) return false;
+    let d = null;
+    try {
+      const snap = await db.collection('kv').doc(progDocId).get();
+      if (!snap || !snap.exists) return false;
+      d = snap.data() || {};
+    } catch (e) { return false; }
+    const remoteDone = (d.dictLevelDone && typeof d.dictLevelDone === 'object') ? d.dictLevelDone : {};
+    const remoteReset = (d.dictResetAt && typeof d.dictResetAt === 'object') ? d.dictResetAt : {};
+    const st = dictLoad();
+    if (!st.resetAt || typeof st.resetAt !== 'object') st.resetAt = {};
+    let changed = false;
+    const push = {}, resetPush = [];
+    DICT_LEVELS.forEach(function (LV) {
+      const k = String(LV.n);
+      const rs = Array.isArray(remoteDone[k]) ? remoteDone[k] : [];
+      const rr = Number(remoteReset[k]) || 0;
+      const lr = Number(st.resetAt[k]) || 0;
+      const L = dictLvState(LV.n);
+      if (rr > lr) {                       // 다른 기기에서 이 단계를 초기화함 → 서버 목록으로 맞춤
+        if (L.done.length !== rs.length || L.done.some(function (c) { return rs.indexOf(c) < 0; })) {
+          L.done = rs.slice(); changed = true;
+        }
+        st.resetAt[k] = rr;
+        return;
+      }
+      if (lr > rr) resetPush.push(LV.n);   // 이 기기의 초기화가 더 최근 → 서버에도 반영
+      const set = new Set(L.done);
+      const before = set.size;
+      rs.forEach(function (c) { set.add(c); });
+      if (set.size !== before) { L.done = Array.from(set); changed = true; }
+      const rset = new Set(rs);
+      const missing = L.done.filter(function (c) { return !rset.has(c); });
+      if (missing.length) push[k] = missing;
+    });
+    if (changed) dictSave();
+    if (!PREVIEW && (resetPush.length || Object.keys(push).length)) {
+      dictSync({ addDone: push, resetLv: resetPush.length ? resetPush : null });
+    }
+    return changed;
+  }
+
+  // 학습 완료·퀴즈 같은 다른 이력도 같은 학생 문서에 날짜별로 쌓습니다 (관리자 주간 현황용).
+  //  field: 'learnHistory' | 'quizHistory', entry: {day, t, ...}
+  async function progAppend(field, entry) {
+    if (PREVIEW || !dictCanSync() || !entry) return false;
+    const ref = db.collection('kv').doc(progDocId);
+    try {
+      await db.runTransaction(async function (tx) {
+        const snap = await tx.get(ref);
+        const d = (snap && snap.exists) ? (snap.data() || {}) : {};
+        const list = Array.isArray(d[field]) ? d[field].slice() : [];
+        list.unshift(entry);
+        const data = { name: studentName, total: words.length, updatedAt: FV.serverTimestamp() };
+        data[field] = histPrune(list);
+        tx.set(ref, data, { merge: true });
+      });
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function dictRecord(kind, n, right, wrong, mode, lvNum) {
+    const score = (typeof right === 'number') ? right : null;
+    return {
+      day: todayStr(), t: clockStr(), kind: kind, lv: lvNum, mode: mode,
+      n: n, right: score, score: score, wrong: (wrong || []).slice(0, 20),
+    };
+  }
+
   // ---------- 소리 ----------
   // DK 카드의 파란 단어를 눌렀을 때 나오는 것과 같은 녹음 파일(assets/audio/코드_w.mp3)을 씁니다.
   // 그 파일을 못 받았을 때만 TTS로 대신 읽어 줍니다.
@@ -1364,6 +1534,7 @@
     let pinValues = {};     // 채점해도 쓴 답이 남아 있게
     let graded = null;      // [true/false, ...] 채점 전에는 null
     let resetArm = 0;       // 두 번 눌러야 초기화/다시 시작
+    let onLevels = true;    // 지금 단계 고르기 화면인지 (서버 기록을 늦게 받았을 때 다시 그릴지 판단)
 
     function close() { dictStop(); ov.remove(); }
     function lvName(n) { return (DICT_LEVELS.filter(function (x) { return x.n === n; })[0] || {}).name || ''; }
@@ -1384,13 +1555,17 @@
     function dictReset(n) {
       const L = dictLvState(n); L.done = [];
       const st = dictLoad(); st.cur = []; st.curLv = 0;
+      if (!st.resetAt || typeof st.resetAt !== 'object') st.resetAt = {};
+      st.resetAt[String(n)] = Date.now();       // 다른 기기에도 전해질 초기화 시각
       resetArm = 0; dictSave();
+      dictSync({ resetLv: [n] });
     }
 
     // ----- 1) 단계 고르기 -----
     function renderLevels() {
       dictStop();
       lv = 0;
+      onLevels = true;
       box.innerHTML = '';
       box.appendChild(head('✍️ 받아쓰기'));
       box.appendChild(el('p', 'dk-sub', '단계를 고르면 오늘의 ' + dictPer() + '단어가 한 번에 나와요.\n엄마가 불러 주고 아이가 받아쓰면 됩니다.'));
@@ -1512,6 +1687,7 @@
 
     function renderSet() {
       dictStop();
+      onLevels = false;
       setRows = buildBatch(lv);
       rows = setRows;
       inputs = []; pinValues = {}; graded = null;
@@ -1659,6 +1835,10 @@
               const v = (inputs[i] && inputs[i].value) || '';
               return norm(v) !== '' && norm(v) === norm(e.word);
             });
+            // 채점 결과(점수·틀린 단어)를 서버 기록에 남겨 관리자 화면에서 볼 수 있게 합니다
+            const right = graded.filter(Boolean).length;
+            const wrongCodes = rows.filter(function (e, i) { return graded[i] === false; }).map(function (e) { return e.code; });
+            dictSync({ record: dictRecord('check', rows.length, right, wrongCodes, 'type', lv) });
             paintSet();
           });
           foot.appendChild(gb);
@@ -1675,6 +1855,19 @@
         });
         const s3 = dictLoad(); s3.cur = []; s3.curLv = 0;
         dictSave();
+        // 끝낸 단어와 오늘 완료 수, 최근 기록을 서버에도 저장 (다른 기기에서 이어서)
+        const add = {};
+        setRows.forEach(function (e) {
+          const k = String(e.lv);
+          if (!add[k]) add[k] = [];
+          add[k].push(e.code);
+        });
+        const right = graded ? graded.filter(Boolean).length : null;
+        dictSync({
+          addDone: add,
+          words: setRows.length,
+          record: dictRecord('done', setRows.length, right, [], st.mode === 'type' ? 'type' : 'mom', lv),
+        });
         dictStop();
         renderDone();
       });
@@ -1685,6 +1878,7 @@
 
     // ----- 3) 완료 안내 -----
     function renderDone() {
+      onLevels = false;
       const list = data[String(lv)] || [];
       const L = dictLvState(lv);
       const codeSet = new Set(list.map(function (x) { return x[0]; }));
@@ -1726,6 +1920,9 @@
         box.appendChild(head('✍️ 받아쓰기'));
         box.appendChild(el('p', 'dk-sub', '단어 목록을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 열어 주세요.'));
       });
+    // 서버에 쌓인 받아쓰기 기록을 받아와 이 기기 목록과 합칩니다 (다른 기기에서 이어서 하기).
+    // 늦게 도착해 이미 단어 세트를 열었다면 화면을 되돌리지 않습니다.
+    dictPull().then(function (changed) { if (changed && onLevels) renderLevels(); });
   }
   if (dictBtn) dictBtn.addEventListener('click', openDictation);
 
