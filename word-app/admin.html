@@ -194,8 +194,14 @@ function inWeek(list, keys) {
   return (Array.isArray(list) ? list : []).filter((e) => e && typeof e === "object" && set.has(String(e.day || "")));
 }
 function weekSummary(p, keys) {
-  const learn = inWeek(p && p.learnHistory, keys);
+  let learn = inWeek(p && p.learnHistory, keys);
   let quiz = inWeek(p && p.quizHistory, keys);
+  // 새 기록(learnHistory)이 생기기 전에 오늘 이미 마친 목표 회차가 있으면 그것만 대표로 보여 줍니다
+  if (!learn.length && p && !Array.isArray(p.learnHistory) && Array.isArray(p.todayBatches) && p.todayBatches.length
+      && keys.indexOf(String(p.todayDate || "")) >= 0) {
+    const g = Number(p.dailyGoal) || 0;
+    learn = p.todayBatches.map(() => ({ day: p.todayDate, n: g }));
+  }
   const dict = inWeek(p && p.dictHistory, keys);
   // 예전 버전 기록 밖에 없으면(하루 합계만 저장) 이번 주 날짜일 때만 대표 1회로 보여 줍니다
   if (!quiz.length && p && p.quizDay && keys.indexOf(String(p.quizDay)) >= 0 && (p.quizDaySolved || 0) > 0 && !Array.isArray(p.quizHistory)) {
