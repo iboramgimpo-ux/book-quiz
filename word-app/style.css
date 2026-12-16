@@ -507,3 +507,92 @@ body.def-playing .hs.red:active, body.def-playing .hs.pic:active { background: t
 .dk-list .q { font-weight: 700; color: var(--coral-deep); }
 .dk-list .dk-note { margin-top: 8px; font-size: 12px; color: var(--ink-soft); }
 .dk-list .dk-batch { margin-bottom: 6px; }
+
+/* ---------- ✍️ 받아쓰기 ---------- */
+.head-btns { display: flex; gap: 8px; align-items: flex-start; flex: 0 0 auto; }
+.dict-btn { background: var(--coral); }
+.dict-btn .dict-t { white-space: nowrap; }
+@media (max-width: 400px) {
+  .head-btns { gap: 6px; }
+  .mydk-btn { padding: 6px 10px; font-size: 14px; }
+  .top-bar h1 { font-size: 22px; }
+}
+
+.dict-box {
+  position: relative; background: var(--paper); border-radius: 20px; padding: 13px 12px 14px;
+  width: 100%; max-width: 480px; margin: auto; text-align: left;
+  font-family: 'Jua', sans-serif; color: var(--ink);
+}
+.dict-box .dk-sub { white-space: pre-line; }
+.dict-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.dict-head .ttl { font-size: 19px; flex: 1 1 auto; min-width: 0; }
+.dict-x { position: static; flex: 0 0 auto; }
+.dict-prog { font-size: 14px; color: var(--ink-soft); margin: 0 0 6px; }
+
+.lv-card {
+  display: block; width: 100%; border: 3px solid var(--sky-deep); border-radius: 16px;
+  background: #fff; padding: 9px 12px; margin: 0 0 9px; cursor: pointer;
+}
+.lv-card:active { background: var(--sky); }
+.lv-card.done { border-color: rgba(46,158,91,.5); }
+.lv-top { display: flex; align-items: center; gap: 8px; }
+.lv-name { font-size: 19px; }
+.lv-badge {
+  font-size: 12px; color: #1c6b3b; background: #d9f5e3; border-radius: 999px; padding: 2px 8px;
+}
+.lv-desc { font-size: 13px; color: var(--ink-soft); margin-top: 1px; line-height: 1.3; }
+.lv-progrow { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.lv-prog { font-size: 14px; color: var(--coral-deep); }
+.lv-reset {
+  margin-left: auto; border: none; background: transparent; font-family: inherit;
+  font-size: 13px; color: var(--ink-soft); padding: 2px 4px;
+}
+.lv-go { margin-left: auto; font-size: 13px; color: #fff; background: var(--coral); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+.lv-bar { margin: 5px 0 1px; height: 8px; }
+
+.dict-modes { display: flex; gap: 8px; margin: 4px 0 6px; }
+.mode-btn {
+  flex: 1 1 0; min-width: 0; border: 2px solid var(--sky-deep); border-radius: 12px; background: #fff;
+  color: var(--ink); font-family: inherit; font-size: 15px; padding: 7px 6px;
+}
+.mode-btn.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+
+.dict-tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 7px; }
+.dict-tools .dk-mini { padding: 5px 9px; font-size: 13px; }
+
+.dict-rows { display: flex; flex-direction: column; gap: 5px; }
+.d-row {
+  display: flex; align-items: center; gap: 8px; border: 2px solid var(--sky-deep);
+  border-radius: 12px; background: #fff; padding: 3px 7px;
+}
+.d-row.playing { border-color: var(--coral); background: #fff4f2; box-shadow: 0 0 0 3px rgba(224,72,62,.14); }
+.d-row.ok { border-color: rgba(46,158,91,.55); }
+.d-row.no { border-color: rgba(224,72,62,.55); background: #fff4f2; }
+.d-row .no { flex: 0 0 auto; width: 20px; text-align: center; font-size: 15px; color: var(--ink-soft); }
+.d-row .mid { flex: 1 1 auto; min-width: 0; }
+.d-row .wline { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.d-row .w { font-size: 20px; letter-spacing: .5px; line-height: 1.15; }
+.d-row .k { font-size: 13px; color: var(--ink-soft); font-family: 'Gaegu', sans-serif; }
+.d-row .ans { font-size: 13px; color: var(--coral-deep); font-family: 'Gaegu', sans-serif; }
+.d-row .spk {
+  flex: 0 0 auto; width: 34px; height: 34px; border: none; border-radius: 50%;
+  background: var(--sky-deep); font-size: 17px; line-height: 1;
+}
+.d-row .spk:active { background: var(--coral); }
+.d-row .mark { flex: 0 0 auto; width: 22px; text-align: center; font-size: 18px; }
+.d-inp {
+  width: 100%; box-sizing: border-box; border: 2px solid var(--sky-deep); border-radius: 10px;
+  padding: 5px 9px; font-family: 'Jua', sans-serif; font-size: 19px; letter-spacing: 1px;
+  color: var(--ink); background: #fff; outline: none;
+}
+.d-inp:focus { border-color: var(--coral); }
+.dict-foot { display: flex; flex-direction: column; gap: 5px; margin-top: 9px; }
+.dict-foot .dk-btn { margin-top: 0; padding: 11px; font-size: 17px; }
+.dict-score { text-align: center; font-size: 19px; color: var(--coral-deep); }
+.lvtag {
+  font-size: 11px; color: #fff; background: #7b4fd8; border-radius: 999px;
+  padding: 1px 7px; font-family: 'Jua', sans-serif; white-space: nowrap;
+}
+.dict-per { margin: 0 0 10px; }
+.dict-per-t { display: block; font-size: 14px; color: var(--ink-soft); margin-bottom: 4px; }
+.dict-per .dict-modes { margin: 0; }

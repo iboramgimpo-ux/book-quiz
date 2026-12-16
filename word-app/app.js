@@ -1236,6 +1236,499 @@
     render();
   }
 
+  // ================= ✍️ 받아쓰기 (엄마가 불러 주고 아이가 쓰는 10단어) =================
+  // 1·2·3단계로 나눈 전체 단어(약 1,000개)를 10단어씩 묶어서 보여 줍니다.
+  //  · 엄마 불러주기: 단어·뜻이 보이고, 줄을 터치하면 DK 원어민 발음이 나옵니다.
+  //  · 직접 쓰기: 단어가 가려지고 입력칸이 나오며, [채점하기]로 한꺼번에 O/X를 봅니다.
+  //  · 오늘 한 10단어는 localStorage에 남겨서, 다음에 들어오면 안 한 단어부터 10개가 나옵니다.
+  //  · 한 단계의 남은 단어가 10개보다 적으면 다음 단계 단어로 채워서 언제나 10단어로 합니다.
+  const DICT_KEY = 'dk_dict_' + (studentId || 'guest');
+  const DICT_LEVELS = [
+    { n: 1, name: '1단계', desc: '들리는 대로 쓰면 되는 기본 단어' },
+    { n: 2, name: '2단계', desc: '매직 e·이중모음·r모음처럼 규칙이 하나 더 있는 단어' },
+    { n: 3, name: '3단계', desc: '긴 단어·복합어·불규칙 철자' },
+  ];
+  const DICT_N = 10;                 // 하루에 하는 단어 수 (기본값, 5단어씩 고를 수도 있음)
+  let dictData = null;               // { '1': [[코드, 한글 뜻], ...], ... }
+  let dictState = null;              // localStorage에 저장하는 진행 기록
+
+  const dictBtn = document.getElementById('dict-btn');
+
+  function dictLoad() {
+    if (dictState) return dictState;
+    let s = null;
+    try { s = JSON.parse(storeGet(DICT_KEY) || 'null'); } catch (e) {}
+    dictState = (s && typeof s === 'object') ? s : {};
+    if (!dictState.levels || typeof dictState.levels !== 'object') dictState.levels = {};
+    if (!Array.isArray(dictState.cur)) dictState.cur = [];
+    if (typeof dictState.curLv !== 'number') dictState.curLv = 0;
+    if (dictState.mode !== 'type') dictState.mode = 'mom';
+    if (typeof dictState.hide !== 'boolean') dictState.hide = false;
+    if (dictState.per !== 5) dictState.per = DICT_N;
+    return dictState;
+  }
+  function dictSave() { try { storeSet(DICT_KEY, JSON.stringify(dictLoad())); } catch (e) {} }
+  function dictPer() { return dictLoad().per === 5 ? 5 : DICT_N; }   // 5단어씩 / 10단어씩
+  function dictLvState(lv) {
+    const st = dictLoad();
+    const key = String(lv);
+    let L = st.levels[key];
+    if (!L || typeof L !== 'object') L = st.levels[key] = {};
+    if (!Array.isArray(L.done)) L.done = [];
+    return L;
+  }
+  function dictDoneSet(lv) { return new Set(dictLvState(lv).done); }
+  // 아직 하지 않은 단어 (자기 단계 표시를 달아서)
+  function dictUndone(lv) {
+    const list = (dictData && dictData[String(lv)]) || [];
+    const done = dictDoneSet(lv);
+    const out = [];
+    list.forEach(function (x) {
+      if (!done.has(x[0])) out.push({ code: x[0], word: nameOf(x[0]), ko: x[1], lv: lv });
+    });
+    return out;
+  }
+  // 단계별 남은 단어 수 (다음 단계 채우기 포함)
+  function dictRemain(lv) {
+    let n = 0;
+    for (let l = lv; l <= DICT_LEVELS.length; l++) n += dictUndone(l).length;
+    return n;
+  }
+
+  // 단어 목록 파일은 처음 받아쓰기를 열 때 한 번만 받아 옵니다.
+  function dictFetch() {
+    if (dictData) return Promise.resolve(dictData);
+    return fetch('dictation.json', { cache: 'no-cache' })
+      .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+      .then(function (d) { dictData = d; return d; });
+  }
+
+  // ---------- 소리 ----------
+  // DK 카드의 파란 단어를 눌렀을 때 나오는 것과 같은 녹음 파일(assets/audio/코드_w.mp3)을 씁니다.
+  // 그 파일을 못 받았을 때만 TTS로 대신 읽어 줍니다.
+  let dictAudio = null;
+  let dictToken = 0;
+  let dictPlaying = null;        // 지금 재생 중인 단어 코드
+  let dictPaint = function () {};
+  function dictStop() {
+    dictToken++;
+    dictPlaying = null;
+    if (dictAudio) { try { dictAudio.pause(); } catch (e) {} }
+    try { if ('speechSynthesis' in window) speechSynthesis.cancel(); } catch (e) {}
+  }
+  function dictTts(text, done) {
+    let fired = false;
+    const fin = function () { if (fired) return; fired = true; if (done) done(); };
+    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') { setTimeout(fin, 800); return; }
+    try {
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'en-US'; u.rate = 0.85;
+      const vs = speechSynthesis.getVoices ? speechSynthesis.getVoices() : [];
+      const v = vs.find(function (x) { return /^en[-_]US/i.test(x.lang); }) || vs.find(function (x) { return /^en/i.test(x.lang); });
+      if (v) u.voice = v;
+      u.onend = fin; u.onerror = fin;
+      setTimeout(fin, 4000);
+      speechSynthesis.cancel();
+      speechSynthesis.speak(u);
+    } catch (e) { setTimeout(fin, 800); }
+  }
+  function dictPlay(entry, after) {
+    const my = ++dictToken;
+    if (!dictAudio) dictAudio = new Audio();
+    dictPlaying = entry.code;
+    dictPaint();
+    let usedTts = false;
+    const done = function () { if (my !== dictToken) return; dictPlaying = null; dictPaint(); if (after) after(); };
+    const tts = function () { if (usedTts) return; usedTts = true; dictTts(entry.word, done); };
+    try { dictAudio.pause(); } catch (e) {}
+    dictAudio.onended = done;
+    dictAudio.onerror = tts;
+    dictAudio.src = 'assets/audio/' + entry.code + '_w.mp3';
+    try { dictAudio.currentTime = 0; } catch (e) {}
+    const p = dictAudio.play();
+    if (p && p.catch) p.catch(function () { if (my === dictToken) tts(); });
+  }
+
+  // ---------- 화면 ----------
+  function openDictation() {
+    dictLoad();
+    const ov = makeOverlay();
+    const box = el('div', 'dict-box');
+    ov.appendChild(box);
+
+    let data = null;        // { '1': [[코드, 뜻], ...], ... }
+    let lv = 0;             // 지금 고른 단계
+    let setRows = [];       // 오늘의 10단어 (단계가 섞일 수 있음: {code, word, ko, lv})
+    let rows = [];          // 지금 화면에 보이는 줄 (틀린 것만 다시 쓸 때 줄어듦)
+    let inputs = [];        // 직접 쓰기 입력칸
+    let pinValues = {};     // 채점해도 쓴 답이 남아 있게
+    let graded = null;      // [true/false, ...] 채점 전에는 null
+    let resetArm = 0;       // 두 번 눌러야 초기화/다시 시작
+
+    function close() { dictStop(); ov.remove(); }
+    function lvName(n) { return (DICT_LEVELS.filter(function (x) { return x.n === n; })[0] || {}).name || ''; }
+
+    function head(titleText, backFn) {
+      const h = el('div', 'dict-head');
+      if (backFn) {
+        const b = el('button', 'dk-mini', '← 단계');
+        b.addEventListener('click', function () { dictStop(); backFn(); });
+        h.appendChild(b);
+      }
+      h.appendChild(el('span', 'ttl', titleText));
+      const x = el('button', 'dk-x dict-x', '✕');
+      x.addEventListener('click', close);
+      h.appendChild(x);
+      return h;
+    }
+    function dictReset(n) {
+      const L = dictLvState(n); L.done = [];
+      const st = dictLoad(); st.cur = []; st.curLv = 0;
+      resetArm = 0; dictSave();
+    }
+
+    // ----- 1) 단계 고르기 -----
+    function renderLevels() {
+      dictStop();
+      lv = 0;
+      box.innerHTML = '';
+      box.appendChild(head('✍️ 받아쓰기'));
+      box.appendChild(el('p', 'dk-sub', '단계를 고르면 오늘의 ' + dictPer() + '단어가 한 번에 나와요.\n엄마가 불러 주고 아이가 받아쓰면 됩니다.'));
+
+      const perWrap = el('div', 'dict-per');
+      perWrap.appendChild(el('span', 'dict-per-t', '하루에 몇 단어씩?'));
+      const perBtns = el('div', 'dict-modes');
+      const p5 = el('button', 'mode-btn' + (dictPer() === 5 ? ' on' : ''), '5단어씩');
+      const p10 = el('button', 'mode-btn' + (dictPer() === 10 ? ' on' : ''), '10단어씩');
+      function setPer(n) {
+        const st = dictLoad();
+        if (st.per === n) return;
+        st.per = n; st.cur = []; st.curLv = 0;
+        dictSave();
+        renderLevels();
+      }
+      p5.addEventListener('click', function () { setPer(5); });
+      p10.addEventListener('click', function () { setPer(10); });
+      perBtns.appendChild(p5); perBtns.appendChild(p10);
+      perWrap.appendChild(perBtns);
+      box.appendChild(perWrap);
+
+      if (!data) {
+        box.appendChild(el('p', 'dk-sub', '단어 목록을 불러오는 중...'));
+        return;
+      }
+      DICT_LEVELS.forEach(function (LV) {
+        const list = data[String(LV.n)] || [];
+        const L = dictLvState(LV.n);
+        const codeSet = new Set(list.map(function (x) { return x[0]; }));
+        L.done = L.done.filter(function (c) { return codeSet.has(c); });   // 목록에서 사라진 단어 정리
+        const done = L.done.length, total = list.length;
+        const finished = total > 0 && done >= total;
+
+        const card = el('div', 'lv-card' + (finished ? ' done' : ''));
+        card.setAttribute('role', 'button');
+        const top = el('div', 'lv-top');
+        top.appendChild(el('b', 'lv-name', LV.name));
+        if (finished) top.appendChild(el('span', 'lv-badge', '모두 완료'));
+        top.appendChild(el('span', 'lv-go', (finished ? '다시 풀기' : (done ? '이어서 ' + dictPer() + '단어' : dictPer() + '단어 시작')) + ' ▶'));
+        card.appendChild(top);
+        card.appendChild(el('div', 'lv-desc', LV.desc));
+        const prow = el('div', 'lv-progrow');
+        prow.appendChild(el('span', 'lv-prog', done + ' / ' + total + ' 완료'));
+        card.appendChild(prow);
+        const bar = el('div', 'dk-bar lv-bar');
+        const fill = el('i');
+        bar.appendChild(fill);
+        fill.style.width = (total ? Math.round(done / total * 100) : 0) + '%';
+        card.appendChild(bar);
+
+        // 카드 아무 곳이나 눌러도 시작 (모두 끝났으면 두 번 눌러야 처음부터)
+        card.addEventListener('click', function () {
+          if (!finished) { lv = LV.n; renderSet(); return; }
+          if (resetArm !== LV.n) {
+            resetArm = LV.n;
+            const go = card.querySelector('.lv-go');
+            go.textContent = '정말 처음부터?';
+            setTimeout(function () { if (resetArm === LV.n) { resetArm = 0; go.textContent = '다시 풀기 ▶'; } }, 3000);
+            return;
+          }
+          dictReset(LV.n);
+          renderLevels();
+        });
+        if (done) {
+          const rs = el('button', 'lv-reset', '🔄 초기화');
+          let arm = false;
+          rs.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            if (!arm) {
+              arm = true;
+              rs.textContent = '정말 초기화?';
+              setTimeout(function () { if (!arm) return; arm = false; rs.textContent = '🔄 초기화'; }, 3000);
+              return;
+            }
+            dictReset(LV.n);
+            renderLevels();
+          });
+          prow.appendChild(rs);
+        }
+        box.appendChild(card);
+      });
+    }
+
+    // ----- 2) 오늘의 10단어 (모자라면 다음 단계에서 채움) -----
+    function buildBatch(n, otherRandom) {
+      const st = dictLoad();
+      // 지난번에 보던 세트가 남아 있고 아직 하나도 안 했으면 그대로 다시 보여 줌
+      if (!otherRandom && st.cur.length && st.curLv === n) {
+        const ok = st.cur.every(function (it) {
+          const list = data[String(it.lv)] || [];
+          const has = list.some(function (x) { return x[0] === it.code; });
+          return has && !dictDoneSet(it.lv).has(it.code);
+        });
+        if (ok) {
+          const map = {};
+          st.cur.forEach(function (it) { map[it.code] = it; });
+          const out = st.cur.map(function (it) {
+            const list = data[String(it.lv)] || [];
+            const item = list.filter(function (x) { return x[0] === it.code; })[0];
+            return { code: it.code, word: nameOf(it.code), ko: item ? item[1] : '', lv: it.lv };
+          }).filter(function (e) { return e.ko !== undefined; });
+          if (out.length) return out;
+        }
+      }
+      const per = dictPer();
+      const skip = new Set(otherRandom ? st.cur.map(function (it) { return it.code; }) : []);
+      const out = [];
+      for (let l = n; l <= DICT_LEVELS.length && out.length < per; l++) {
+        let pool = dictUndone(l).filter(function (e) { return !skip.has(e.code); });
+        if (otherRandom) pool = shuffle(pool);
+        for (let i = 0; i < pool.length && out.length < per; i++) out.push(pool[i]);
+      }
+      st.cur = out.map(function (e) { return { code: e.code, lv: e.lv }; });
+      st.curLv = n;
+      dictSave();
+      return out;
+    }
+
+    function renderSet() {
+      dictStop();
+      setRows = buildBatch(lv);
+      rows = setRows;
+      inputs = []; pinValues = {}; graded = null;
+      paintSet();
+    }
+
+    function paintSet() {
+      const list = data[String(lv)] || [];
+      const L = dictLvState(lv);
+      const codeSet = new Set(list.map(function (x) { return x[0]; }));
+      const done = L.done.filter(function (c) { return codeSet.has(c); }).length;
+      const st = dictLoad();
+      const mode = st.mode, hide = st.hide;
+      const mixedLv = {};
+      setRows.forEach(function (e) { if (e.lv !== lv) mixedLv[e.lv] = (mixedLv[e.lv] || 0) + 1; });
+
+      box.innerHTML = '';
+      box.appendChild(head(lvName(lv) + ' · 오늘의 ' + setRows.length + '단어', renderLevels));
+      let prog = lvName(lv) + '  ' + done + ' / ' + list.length + ' 완료';
+      Object.keys(mixedLv).forEach(function (k) { prog += '  ·  ' + lvName(Number(k)) + ' ' + mixedLv[k] + '단어 포함'; });
+      box.appendChild(el('div', 'dict-prog', prog));
+
+      const modes = el('div', 'dict-modes');
+      const m1 = el('button', 'mode-btn' + (mode === 'mom' ? ' on' : ''), '👩 엄마 불러주기');
+      m1.addEventListener('click', function () { st.mode = 'mom'; dictSave(); dictStop(); paintSet(); });
+      const m2 = el('button', 'mode-btn' + (mode === 'type' ? ' on' : ''), '⌨️ 직접 쓰기');
+      m2.addEventListener('click', function () { st.mode = 'type'; dictSave(); dictStop(); paintSet(); });
+      modes.appendChild(m1); modes.appendChild(m2);
+      box.appendChild(modes);
+
+      const tools = el('div', 'dict-tools');
+      const hb = el('button', 'dk-mini', mode === 'type' ? (hide ? '👁 뜻 보기' : '🙈 뜻 가리기') : (hide ? '👁 보기' : '🙈 가리기'));
+      hb.addEventListener('click', function () { const s2 = dictLoad(); s2.hide = !s2.hide; dictSave(); paintSet(); });
+      tools.appendChild(hb);
+
+      const allBtn = el('button', 'dk-mini', '▶ 전체 듣기');
+      let allRunning = false;
+      allBtn.addEventListener('click', function () {
+        if (allRunning) { allRunning = false; dictStop(); allBtn.textContent = '▶ 전체 듣기'; return; }
+        allRunning = true;
+        allBtn.textContent = '■ 멈춤';
+        let i = 0;
+        const nextOne = function () {
+          if (!allRunning || i >= rows.length) { allRunning = false; allBtn.textContent = '▶ 전체 듣기'; return; }
+          const e = rows[i++];
+          dictPlay(e, function () { setTimeout(nextOne, 700); });
+        };
+        nextOne();
+      });
+      tools.appendChild(allBtn);
+
+      const otherBtn = el('button', 'dk-mini', '🔄 다른 ' + setRows.length + '개');
+      otherBtn.addEventListener('click', function () {
+        dictStop();
+        setRows = buildBatch(lv, true);
+        rows = setRows;
+        inputs = []; pinValues = {}; graded = null;
+        paintSet();
+      });
+      tools.appendChild(otherBtn);
+      box.appendChild(tools);
+
+      // 10단어 줄
+      const wrap = el('div', 'dict-rows');
+      dictPaint = function () {
+        const all = box.querySelectorAll('.dict-rows .d-row');
+        for (let i = 0; i < all.length; i++) {
+          all[i].classList.toggle('playing', !!dictPlaying && all[i].getAttribute('data-code') === dictPlaying);
+        }
+      };
+      rows.forEach(function (e, i) {
+        const row = el('div', 'd-row');
+        row.setAttribute('data-code', e.code);
+        if (graded && graded[i] === true) row.classList.add('ok');
+        if (graded && graded[i] === false) row.classList.add('no');
+        row.appendChild(el('div', 'no', String(i + 1)));
+
+        const mid = el('div', 'mid');
+        if (mode === 'mom') {
+          const wline = el('div', 'wline');
+          wline.appendChild(el('span', 'w', hide ? '•••' : e.word));
+          if (!hide) wline.appendChild(el('span', 'k', e.ko));
+          if (e.lv !== lv) wline.appendChild(el('span', 'lvtag', lvName(e.lv)));
+          mid.appendChild(wline);
+          row.addEventListener('click', function () { dictStop(); dictPaint(); dictPlay(e); });
+        } else {
+          const inp = document.createElement('input');
+          inp.type = 'text';
+          inp.className = 'd-inp';
+          inp.setAttribute('autocomplete', 'off');
+          inp.setAttribute('autocapitalize', 'off');
+          inp.setAttribute('autocorrect', 'off');
+          inp.setAttribute('spellcheck', 'false');
+          inp.setAttribute('inputmode', 'text');
+          inp.setAttribute('enterkeyhint', 'done');
+          inp.setAttribute('placeholder', '듣고 써 보세요');
+          inp.value = pinValues[i] || '';
+          inp.addEventListener('input', function () { pinValues[i] = inp.value; });
+          inp.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); inp.blur(); } });
+          inputs.push(inp);
+          mid.appendChild(inp);
+          const hint = el('div', 'k', (hide ? '' : e.ko) + (e.lv !== lv ? (hide ? lvName(e.lv) : ' · ' + lvName(e.lv)) : ''));
+          mid.appendChild(hint);
+          if (graded && graded[i] === false) mid.appendChild(el('div', 'ans', '정답: ' + e.word));
+        }
+        row.appendChild(mid);
+
+        const sp = el('button', 'spk', '🔊');
+        sp.setAttribute('aria-label', e.word + ' 듣기');
+        sp.addEventListener('click', function (ev) { ev.stopPropagation(); dictStop(); dictPaint(); dictPlay(e); });
+        row.appendChild(sp);
+
+        if (mode === 'type' && graded) row.appendChild(el('div', 'mark', graded[i] ? '⭕' : '❌'));
+        wrap.appendChild(row);
+      });
+      box.appendChild(wrap);
+
+      // 점수 / 채점 / 완료
+      const foot = el('div', 'dict-foot');
+      if (mode === 'type') {
+        if (graded) {
+          const right = graded.filter(Boolean).length;
+          foot.appendChild(el('div', 'dict-score', '⭕ ' + right + ' / ' + rows.length + '점'));
+          if (right < rows.length) {
+            const again = el('button', 'dk-btn ghost', '🔁 틀린 단어 다시 듣기');
+            again.addEventListener('click', function () {
+              const wrongRows = rows.filter(function (e, i) { return graded[i] === false; });
+              let i = 0;
+              const nextOne = function () { if (i >= wrongRows.length) return; const e = wrongRows[i++]; dictPlay(e, function () { setTimeout(nextOne, 700); }); };
+              nextOne();
+            });
+            foot.appendChild(again);
+            const redo = el('button', 'dk-btn ghost', '✏️ 틀린 단어만 다시 쓰기');
+            redo.addEventListener('click', function () {
+              rows = rows.filter(function (e, i) { return graded[i] === false; });
+              inputs = []; pinValues = {}; graded = null;
+              paintSet();
+            });
+            foot.appendChild(redo);
+          }
+        } else {
+          const gb = el('button', 'dk-btn', '📝 채점하기');
+          gb.addEventListener('click', function () {
+            graded = rows.map(function (e, i) {
+              const v = (inputs[i] && inputs[i].value) || '';
+              return norm(v) !== '' && norm(v) === norm(e.word);
+            });
+            paintSet();
+          });
+          foot.appendChild(gb);
+        }
+      }
+      const doneBtn = el('button', 'dk-btn', '✅ 오늘 ' + setRows.length + '단어 완료 (다음 ' + dictPer() + '단어 준비)');
+      doneBtn.addEventListener('click', function () {
+        // 단어마다 자기 단계에 완료로 기록 (1단계에서 나왔지만 2단계 단어면 2단계에)
+        setRows.forEach(function (e) {
+          const L2 = dictLvState(e.lv);
+          const s = new Set(L2.done);
+          s.add(e.code);
+          L2.done = Array.from(s);
+        });
+        const s3 = dictLoad(); s3.cur = []; s3.curLv = 0;
+        dictSave();
+        dictStop();
+        renderDone();
+      });
+      foot.appendChild(doneBtn);
+      box.appendChild(foot);
+      dictPaint();
+    }
+
+    // ----- 3) 완료 안내 -----
+    function renderDone() {
+      const list = data[String(lv)] || [];
+      const L = dictLvState(lv);
+      const codeSet = new Set(list.map(function (x) { return x[0]; }));
+      const done = L.done.filter(function (c) { return codeSet.has(c); }).length;
+      const allDone = done >= list.length;
+      const byLv = {};
+      setRows.forEach(function (e) { byLv[e.lv] = (byLv[e.lv] || 0) + 1; });
+      box.innerHTML = '';
+      box.appendChild(head('✍️ 받아쓰기'));
+      box.appendChild(el('div', 'dk-emoji', '🎉'));
+      box.appendChild(el('p', 'dk-title', setRows.length + '단어 완료! 수고했어요'));
+      box.appendChild(el('p', 'dk-sub', lvName(lv) + '  ' + done + ' / ' + list.length + ' 완료'));
+      const others = Object.keys(byLv).filter(function (k) { return Number(k) !== lv; });
+      if (others.length) {
+        const t = others.map(function (k) { return lvName(Number(k)) + ' ' + byLv[k] + '단어'; }).join(', ');
+        box.appendChild(el('p', 'dk-sub', t + '도 함께 완료했어요.'));
+      }
+      if (allDone) {
+        box.appendChild(el('p', 'dk-sub', '이 단계 단어를 모두 했어요!'));
+        const again = el('button', 'dk-btn', '🔄 처음부터 다시 풀기');
+        again.addEventListener('click', function () { dictReset(lv); renderSet(); });
+        box.appendChild(again);
+      }
+      const next = el('button', 'dk-btn', '▶ 다음 ' + dictPer() + '단어');
+      next.addEventListener('click', function () {
+        if (allDone && dictRemain(lv) <= 0) { renderLevels(); return; }
+        renderSet();
+      });
+      box.appendChild(next);
+      const back = el('button', 'dk-btn ghost', '단계 선택으로');
+      back.addEventListener('click', renderLevels);
+      box.appendChild(back);
+    }
+
+    renderLevels();
+    dictFetch().then(function (d) { data = d; renderLevels(); })
+      .catch(function () {
+        box.innerHTML = '';
+        box.appendChild(head('✍️ 받아쓰기'));
+        box.appendChild(el('p', 'dk-sub', '단어 목록을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 열어 주세요.'));
+      });
+  }
+  if (dictBtn) dictBtn.addEventListener('click', openDictation);
+
   askCycleIfNeeded().then(askGoalIfNeeded);
 
 })();
