@@ -161,31 +161,6 @@ function hasDictation(p) {
   if (done && typeof done === "object" && Object.keys(done).some((k) => Array.isArray(done[k]) && done[k].length > 0)) return true;
   return Array.isArray(p.dictHistory) && p.dictHistory.length > 0;
 }
-function dictDayText(r) {
-  const day = String((r && r.day) || "");
-  const md = /^\d{4}-\d{2}-\d{2}$/.test(day) ? Number(day.slice(5, 7)) + "/" + Number(day.slice(8, 10)) : "";
-  return (md + (r && r.t ? " " + r.t : "")).trim();
-}
-function dictWrongText(r) {
-  if (!r || !Array.isArray(r.wrong) || !r.wrong.length) return "";
-  const names = r.wrong.slice(0, 5).map((c) => String(WORD_NAMES[c] || c).toLowerCase());
-  return names.join(", ") + (r.wrong.length > 5 ? " 외 " + (r.wrong.length - 5) + "개" : "");
-}
-function dictHistText(r) {
-  if (!r || typeof r !== "object") return "";
-  const mode = r.mode === "type" ? "직접 쓰기" : "엄마 불러주기";
-  const lvTxt = DICT_LV_NAME[String(r.lv)] || (r.lv ? r.lv + "단계" : "");
-  const when = dictDayText(r);
-  const body = r.kind === "check"
-    ? (lvTxt ? lvTxt + " · " : "") + mode + " " + (r.right || 0) + "/" + (r.n || 0) + "점"
-    : (lvTxt ? lvTxt + " · " : "") + mode + " " + (r.n || 0) + "단어 완료";
-  return (when ? when + " · " : "") + body;
-}
-function dictSummaryText(p) {
-  const lv = dictLevels(p);
-  return lv.map((L) => L.name + " " + L.done + "/" + L.total).join(" · ");
-}
-
 // ---------- 주간 학습 현황: 한국 시간(Asia/Seoul) 기준 월요일 00:00 ~ 일요일 23:59 ----------
 function pad2(n) { return String(n).padStart(2, "0"); }
 function kstNowParts() {
