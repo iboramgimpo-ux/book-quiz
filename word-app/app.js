@@ -39,13 +39,24 @@
   //   · Firebase(학습 기록·진도·퀴즈 결과)에 아무것도 쓰지 않습니다 (읽기만 함)
   //   · 이 기기의 localStorage 도 건드리지 않고 메모리에만 둡니다 (관리자 폰에 기록이 남지 않게)
   const PREVIEW = (() => { try { return new URLSearchParams(location.search).get('preview') === '1'; } catch (e) { return false; } })();
+  // ---------- 공용 계정(김포센터) 모드 ----------
+  // 센터에서 여러 사람이 함께 쓰는 계정입니다. 기록을 남기지 않고(서버·이 기기 모두) 항상 하루 30단어로 시작합니다.
+  //   · 켜져 있는 동안 화면은 그대로 동작합니다 (1/30 → 30/30, 퀴즈, 받아쓰기 모두)
+  //   · 새로고침하거나 다른 태블릿에서 열면 언제나 깨끗한 상태로 시작합니다
+  //   · 판별: 학생 ID가 st_1791092556057_uc882 이거나, 학생 이름이 '김포센터'
+  const SHARED_ID = 'st_1791092556057_uc882';
+  const SHARED_NAME = '김포센터';
+  const SHARED_GOAL = 30;
+  let SHARED = false;          // 학생 문서를 읽은 뒤 이름으로도 판별하므로 바뀔 수 있습니다
+  // 기록을 기기에 남기지 않는 모드 (미리보기 · 공용 계정)
+  const memOnly = () => PREVIEW || SHARED;
   const memStore = {};
   function storeGet(k) {
-    if (PREVIEW) return Object.prototype.hasOwnProperty.call(memStore, k) ? memStore[k] : null;
+    if (memOnly()) return Object.prototype.hasOwnProperty.call(memStore, k) ? memStore[k] : null;
     try { return localStorage.getItem(k); } catch (e) { return null; }
   }
   function storeSet(k, v) {
-    if (PREVIEW) { memStore[k] = v; return; }
+    if (memOnly()) { memStore[k] = v; return; }
     try { localStorage.setItem(k, v); } catch (e) {}
   }
 
@@ -55,12 +66,16 @@
   const studentId = (() => {
     let id = new URLSearchParams(location.search).get('student') || null;
     if (PREVIEW) return id;          // 미리보기: 주소에 있는 학생만 쓰고, 기억해 두지 않습니다
+    if (id === SHARED_ID) SHARED = true;      // 공용 계정: 기기에 아무것도 남기지 않습니다
     try {
-      if (id) storeSet('dk_last_student', id);
-      else if (window.matchMedia && matchMedia('(display-mode: standalone)').matches) id = storeGet('dk_last_student') || null;
+      if (!id && window.matchMedia && matchMedia('(display-mode: standalone)').matches) id = storeGet('dk_last_student') || null;
+      if (id === SHARED_ID) SHARED = true;
+      // 마지막 학생 기억은 학생 확인(이름까지) 뒤에 남깁니다 — 공용 계정이면 남기지 않음
     } catch (e) {}
     return id;
   })();
+  // 공용 계정은 기존 진행 기록을 읽지 않고(=깨끗하게 시작) 항상 목표 30단어로 시작합니다.
+  function freshProg() { return { cycle: 1, maxIdx: -1, reachedEnd: false }; }
 
   function showGate(title, msg) {
     listView.classList.add('hidden');
@@ -84,6 +99,7 @@
   // 'ok' | 'invalid' | 'error'
   async function verifyStudent() {
     if (PREVIEW) {
+      // 미리보기는 기록을 읽기만 합니다 (공용 계정 이름 판별에도 씁니다).
       // 미리보기: 학생이 지정되어 있으면 이름만 읽어 오고, 못 읽어도 그냥 '학생'으로 엽니다.
       if (studentId && typeof db !== 'undefined') {
         try {
@@ -95,7 +111,10 @@
           if (pd && pd.exists) prog = pd.data();
         } catch (e) { /* 읽기 실패해도 미리보기는 계속 */ }
       }
-      if (!prog || typeof prog.cycle !== 'number') prog = { cycle: 1, maxIdx: -1, reachedEnd: false };  // 미리보기용(메모리에만)
+      if (SHARED_ID === studentId) SHARED = true;
+      if (String(studentName || '').replace(/\s+/g, '') === SHARED_NAME) SHARED = true;
+      if (SHARED) prog = freshProg();      // 공용 계정: 기존 기록을 쓰지 않습니다
+      else if (!prog || typeof prog.cycle !== 'number') prog = freshProg();  // 미리보기용(메모리에만)
       progReadOk = true;
       welcomeLine.textContent = (studentName && studentName !== '학생')
         ? `${studentName} 학생, 안녕하세요! 단어를 터치하면 읽어줘요`
@@ -106,11 +125,14 @@
     try {
       const [doc, pd] = await Promise.all([
         db.collection('students').doc(studentId).get(),
-        db.collection('kv').doc(progDocId).get().catch(() => null),
+        // 공용 계정(ID로 이미 판별된 경우)은 진행 기록을 읽지 않습니다
+        SHARED ? null : db.collection('kv').doc(progDocId).get().catch(() => null),
       ]);
       if (!doc.exists) return 'invalid';
       studentName = doc.data().name || '학생';
       welcomeLine.textContent = `${studentName} 학생, 안녕하세요! 단어를 터치하면 읽어줘요`;
+      if (String(studentName || '').replace(/\s+/g, '') === SHARED_NAME) SHARED = true;
+      if (SHARED) { prog = freshProg(); progReadOk = true; return 'ok'; }
       if (pd) { progReadOk = true; prog = pd.exists ? pd.data() : null; }
       return 'ok';
     } catch (e) {
@@ -142,6 +164,8 @@
     showGate('연결을 확인해 주세요', '인터넷 연결이 불안정해요. 연결을 확인하고 링크를 다시 열어 주세요.');
     return;
   }
+  // 이 기기에서 마지막으로 연 학생을 기억 (공용 계정은 기기에 남기지 않음)
+  if (!PREVIEW && !SHARED && studentId) { try { storeSet('dk_last_student', studentId); } catch (e) {} }
   listView.classList.remove('hidden');
 
   const redAudio = new Set(redAudioList);
@@ -159,13 +183,14 @@
   let dirty = null;          // 아직 서버에 못 보낸 변경 내용
 
   function queueSave(fields) {
+    if (memOnly()) return;                         // 미리보기·공용 계정: 서버에 저장하지 않음
     dirty = Object.assign(dirty || {}, fields);
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flushSave, 2000);
   }
   function flushSave() {
     clearTimeout(saveTimer); saveTimer = null;
-    if (PREVIEW) { dirty = null; return; }      // 미리보기: 서버에 저장하지 않음
+    if (memOnly()) { dirty = null; return; }    // 미리보기·공용 계정: 서버에 저장하지 않음
     if (!dirty || !progDocId) return;
     const data = dirty; dirty = null;
     db.collection('kv').doc(progDocId)
@@ -195,6 +220,7 @@
   // 처음 한 번만: 현재 몇 바퀴인지 학생이 직접 입력
   function askCycleIfNeeded() {
     if (PREVIEW) return Promise.resolve();                     // 미리보기: 묻지도, 저장하지도 않음
+    if (SHARED) { if (!prog || typeof prog.cycle !== 'number') prog = freshProg(); return Promise.resolve(); }   // 공용 계정: 묻지 않고 1바퀴로 시작
     if (!progReadOk) return Promise.resolve();                 // 기록을 못 읽었으면 묻지 않음 (기존 기록 보호)
     if (prog && typeof prog.cycle === 'number') return Promise.resolve();
     let cycleDone; const cyclePromise = new Promise(r => { cycleDone = r; });
@@ -770,6 +796,9 @@
     daily.lastEnd = daily.batches.length ? daily.batches[daily.batches.length - 1][1] : 0;
   })();
 
+  // 공용 계정은 오늘 기록도 서버·이 기기에서 받아오지 않고, 목표만 30단어로 고정합니다 (화면을 보는 동안만 쌓임)
+  if (SHARED) { daily.goal = SHARED_GOAL; daily.date = todayStr(); daily.codes = []; daily.batches = []; daily.lastEnd = 0; daily.pending = false; }
+
   // 퀴즈 범위: 선택한 회차에서 학습한 단어만
   function batchPool(i) {
     rollDay();
@@ -851,6 +880,7 @@
 
   // 처음 한 번: 하루 목표 고르기 (고를 때까지 닫을 수 없음)
   function askGoalIfNeeded() {
+    if (SHARED) { daily.goal = SHARED_GOAL; updateMyDkBtn(); return; }    // 공용 계정: 묻지 않고 항상 30단어
     if (PREVIEW) { if (!daily.goal) { daily.goal = GOALS[0]; updateMyDkBtn(); } return; }   // 미리보기: 고르는 창 없이 10개로 시작
     if (daily.goal) return;
     const ov = makeOverlay();
@@ -907,7 +937,11 @@
       // 2) 하루 학습 단어
       const r2 = el('div', 'dk-row');
       r2.appendChild(el('span', 'dk-label', '하루 학습 단어 :'));
-      if (!editing) {
+      if (SHARED) {
+        // 공용 계정: 목표는 30단어로 고정 (바꿀 수 없음)
+        r2.appendChild(el('span', 'dk-value', SHARED_GOAL + '단어 (센터 공용 고정)'));
+        box.appendChild(r2);
+      } else if (!editing) {
         r2.appendChild(el('span', 'dk-value', daily.goal + '단어'));
         const eb = el('button', 'dk-mini', '수정');
         eb.addEventListener('click', () => { editing = true; render(); });
@@ -1097,7 +1131,7 @@
     // 날짜가 바뀌면 새로 0부터 시작하고, 같은 날이면 계속 더함
     function commit() {
       const dS = answered - savedAnswered, dC = score - savedScore;
-      if (PREVIEW) return;                                       // 미리보기: 퀴즈 결과를 저장하지 않음
+      if (memOnly()) return;                                     // 미리보기·공용 계정: 퀴즈 결과를 저장하지 않음
       if (dS <= 0 || !progDocId || isRetry) return;
       savedAnswered = answered; savedScore = score;
       const ref = db.collection('kv').doc(progDocId);
@@ -1348,7 +1382,7 @@
   // 서버 기록에 합치기: opt = { addDone:{lv:[코드]}, resetLv:[lv], words:완료단어수, record:{...} }
   //  읽고-고쳐-쓰기를 한 트랜잭션으로 해서, 두 기기에서 동시에 해도 목록이 사라지지 않습니다.
   async function dictSync(opt) {
-    if (PREVIEW || !dictCanSync()) return false;
+    if (memOnly() || !dictCanSync()) return false;
     opt = opt || {};
     const ref = db.collection('kv').doc(progDocId);
     const day = todayStr();
@@ -1404,7 +1438,7 @@
   // 서버 기록 받아오기: 다른 기기에서 끝낸 단어를 이 기기 목록에 합칩니다.
   //  (이 기기에만 있는 단어는 서버로 올려 두 기기를 같은 상태로 맞춥니다. 미리보기는 읽기만.)
   async function dictPull() {
-    if (!dictCanSync()) return false;
+    if (SHARED || !dictCanSync()) return false;         // 공용 계정: 다른 기기 기록을 받아오지 않음
     let d = null;
     try {
       const snap = await db.collection('kv').doc(progDocId).get();
@@ -1440,7 +1474,7 @@
       if (missing.length) push[k] = missing;
     });
     if (changed) dictSave();
-    if (!PREVIEW && (resetPush.length || Object.keys(push).length)) {
+    if (!memOnly() && (resetPush.length || Object.keys(push).length)) {
       dictSync({ addDone: push, resetLv: resetPush.length ? resetPush : null });
     }
     return changed;
@@ -1449,7 +1483,7 @@
   // 학습 완료·퀴즈 같은 다른 이력도 같은 학생 문서에 날짜별로 쌓습니다 (관리자 주간 현황용).
   //  field: 'learnHistory' | 'quizHistory', entry: {day, t, ...}
   async function progAppend(field, entry) {
-    if (PREVIEW || !dictCanSync() || !entry) return false;
+    if (memOnly() || !dictCanSync() || !entry) return false;
     const ref = db.collection('kv').doc(progDocId);
     try {
       await db.runTransaction(async function (tx) {
