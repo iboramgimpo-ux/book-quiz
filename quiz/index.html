@@ -372,6 +372,12 @@ body.ready .page.active{display:block;}
 .pay-badge.thisweek{background:rgba(255,193,79,.18);color:var(--warning);}
 .pay-badge.upcoming{background:rgba(108,143,255,.15);color:var(--accent);}
 .pay-badge.unset{background:var(--surface2);color:var(--text-dim);}
+.pay-sib-toggle{display:inline-flex;align-items:center;gap:.15rem;margin-top:.2rem;padding:.1rem .45rem;border-radius:100px;border:1px solid rgba(108,143,255,.35);background:rgba(108,143,255,.12);color:var(--accent);font-size:.7rem;font-weight:700;cursor:pointer;font-family:inherit;white-space:nowrap;line-height:1.35;}
+.pay-sib-toggle:hover{background:rgba(108,143,255,.22);}
+.pay-sib-detail{grid-column:1/-1;margin-top:.1rem;padding:.5rem .7rem;background:var(--bg);border-radius:8px;border-left:3px solid var(--accent);font-size:.78rem;display:flex;flex-direction:column;gap:.22rem;}
+.pay-sib-line{display:flex;flex-wrap:wrap;gap:.3rem .5rem;align-items:center;}
+.pay-sib-name{font-weight:700;color:var(--text);cursor:pointer;}
+.pay-total{font-weight:800;}
 @media(max-width:768px){
   .mobile-tab{font-size:9.5px;}
   .pay-head{display:none;}
@@ -429,7 +435,7 @@ window.addEventListener('load', repositionTabbar);
 
 <div id="admin-page" class="page">
   <header class="app-header">
-    <div class="app-logo">📚 독서<span>퀴즈</span> <small style="font-size:.7rem;color:var(--text-dim)">관리자 · v1111p</small></div>
+    <div class="app-logo">📚 독서<span>퀴즈</span> <small style="font-size:.7rem;color:var(--text-dim)">관리자 · v1111q</small></div>
     <button class="btn btn-secondary btn-sm" onclick="adminLogout()">로그아웃</button>
   </header>
   <div class="admin-layout">
@@ -1850,12 +1856,14 @@ function showStudentInfo(studentId) {
 // ── 결제 관리 ───────────────────────────────────────────────
 const PAY_DEFAULT_AMOUNT = { '1': 260000, '3': 450000 };
 const PAY_CYCLE_LABEL = { '1': '1개월', '3': '3개월', '': '미설정' };
-const PAY_DEFAULT_SMS_TEMPLATE = '[독서퀴즈] {학부모명}님, {학생명} 학생 수강료({주기}, {금액}원) 납부일({결제일}) 안내드립니다.';
+const PAY_DEFAULT_SMS_TEMPLATE = '아이보람입니다 이번주는 결제일입니다 확인부탁드리며 오늘도 좋은하루되세요!';
+const PAY_LEGACY_DEFAULT_SMS_TEMPLATES = ['[독서퀴즈] {학부모명}님, {학생명} 학생 수강료({주기}, {금액}원) 납부일({결제일}) 안내드립니다.'];
 const PAY_TEMPLATE_DOC = 'paymentSmsTemplate';
 const PAY_TEMPLATE_LS_KEY = 'bq_pay_sms_template';
 let paySmsTemplate = PAY_DEFAULT_SMS_TEMPLATE;
 let paymentFilter = 'all';
 let pendingPayId = null, smsTargetId = null, payDateAuto = '';
+let expandedPaySibIds = new Set();
 
 function pad2(n) { return String(n).padStart(2, '0'); }
 function ymdOf(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
@@ -1879,6 +1887,46 @@ function fmtDateTimeShort(v) {
 function isActiveStudent(s) { return !!s && !s.withdrawn && s.status !== 'withdrawn'; }
 function payCycleOf(s) { const c = String((s && s.payCycle) || ''); return (c === '1' || c === '3') ? c : ''; }
 function isPayConfigured(s) { return !!(payCycleOf(s) || s.paymentDay || s.nextPaymentDate); }
+function isLegacySmsTemplate(v) { return PAY_LEGACY_DEFAULT_SMS_TEMPLATES.includes(String(v || '').trim()); }
+function isSiblingStudent(s) { return !!s && (s.studentType === 'sibling' || s.type === 'sibling'); }
+function activeSiblingsOf(mainId) {
+  return allStudents.filter(s => isActiveStudent(s) && isSiblingStudent(s) && s.mainStudentId === mainId);
+}
+function activeSiblingsByMain() {
+  const map = {};
+  allStudents.forEach(s => {
+    if (isActiveStudent(s) && isSiblingStudent(s) && s.mainStudentId) {
+      (map[s.mainStudentId] = map[s.mainStudentId] || []).push(s);
+    }
+  });
+  return map;
+}
+function paySiblingAmount(sib) { const n = Number(sib && sib.paymentAmount); return n > 0 ? n : 0; }
+function paySiblingAmountsTotal(sibs) { return (sibs || []).reduce((t, sib) => t + paySiblingAmount(sib), 0); }
+function payHouseholdTotal(s, sibs) {
+  const mainAmt = Number(s && s.paymentAmount) || 0;
+  if (payCycleOf(s) !== '1' || !sibs || !sibs.length) return mainAmt;
+  return mainAmt + paySiblingAmountsTotal(sibs);
+}
+function paySiblingsToExtend(main) {
+  if (payCycleOf(main) !== '1') return [];
+  return activeSiblingsOf(main.id).filter(sib => payCycleOf(sib) === '1' && (sib.nextPaymentDate || sib.paymentDay));
+}
+function togglePaySiblings(id) {
+  if (expandedPaySibIds.has(id)) expandedPaySibIds.delete(id); else expandedPaySibIds.add(id);
+  renderPaymentSection();
+}
+function suggestNextPayDate(s) {
+  const cycle = payCycleOf(s);
+  if (!cycle) return '';
+  const today = todayDate();
+  const months = Number(cycle);
+  let base = parseYmd(s.nextPaymentDate) || today;
+  let guard = 0;
+  do { base = addMonthsKeepDay(base, months, s.paymentDay || base.getDate()); guard++; }
+  while (base <= today && guard < 36);
+  return ymdOf(base);
+}
 
 // 이번 주 월요일~일요일 (오늘 기준)
 function payWeek() {
@@ -1936,8 +1984,9 @@ function renderPaymentSection() {
   const wl = document.getElementById('pay-week-label');
   if (wl) wl.textContent = '이번 주 ' + fmtDateKo(ymdOf(week.start)) + ' ~ ' + fmtDateKo(ymdOf(week.end));
 
-  // 탈퇴 학생은 결제 대상·미납자에서 완전 제외
-  const actives = allStudents.filter(isActiveStudent);
+  // 탈퇴 학생·형제자매(sibling)는 별도 행/집계에서 제외 — 대표자녀 행에 묶어서 표시
+  const sibMap = activeSiblingsByMain();
+  const actives = allStudents.filter(s => isActiveStudent(s) && !isSiblingStudent(s));
   const stat = { thisweek: 0, overdue: 0, set: 0, unset: 0 };
   actives.forEach(s => {
     const k = payStatusOf(s, week).key;
@@ -1959,7 +2008,10 @@ function renderPaymentSection() {
     return true;
   });
   if (kw) {
-    list = list.filter(s => (s.name || '').includes(kw) || (s.parent || '').includes(kw) || (s.phone || '').includes(kw));
+    list = list.filter(s => {
+      if ((s.name || '').includes(kw) || (s.parent || '').includes(kw) || (s.phone || '').includes(kw)) return true;
+      return (sibMap[s.id] || []).some(sib => (sib.name || '').includes(kw));
+    });
   }
   const order = { overdue: 0, thisweek: 1, upcoming: 2, unset: 3 };
   list = list.slice().sort((a, b) => {
@@ -1981,18 +2033,48 @@ function renderPaymentSection() {
   }
 
   const rows = list.map(s => {
+    const sibs = sibMap[s.id] || [];
     const hist = Array.isArray(s.paymentHistory) ? s.paymentHistory : [];
     const cycle = payCycleOf(s);
     const cycleTxt = cycle ? PAY_CYCLE_LABEL[cycle] : '<span class="pay-sub">미설정</span>';
-    const amountTxt = s.paymentAmount ? fmtWon(s.paymentAmount) + '원' : '<span class="pay-sub">-</span>';
+    const sibWithAmt = sibs.filter(sib => paySiblingAmount(sib) > 0);
+    const sibAmtTotal = paySiblingAmountsTotal(sibs);
+    let amountTxt;
+    if (cycle === '1' && sibAmtTotal > 0) {
+      const total = (Number(s.paymentAmount) || 0) + sibAmtTotal;
+      const parts = [`${s.name} ${fmtWon(Number(s.paymentAmount) || 0)}`].concat(
+        sibWithAmt.map(sib => `${sib.name} ${fmtWon(paySiblingAmount(sib))}`));
+      amountTxt = `<strong class="pay-total">총 ${fmtWon(total)}원</strong><br><span class="pay-sub">${parts.join(' + ')}</span>`;
+    } else {
+      amountTxt = s.paymentAmount ? fmtWon(s.paymentAmount) + '원' : '<span class="pay-sub">-</span>';
+    }
     const dayTxt = s.paymentDay ? '매월 ' + s.paymentDay + '일' : '<span class="pay-sub">-</span>';
     const nextTxt = s.nextPaymentDate || '<span class="pay-sub">-</span>';
     const lastPaid = s.lastPaidAt ? String(s.lastPaidAt) : '-';
     const lastSms = s.lastSmsSentAt ? fmtDateTimeShort(s.lastSmsSentAt) : '-';
     const hasPhone = !!digitsOf(s.phone);
-    return `<div class="pay-row">
+    const isExpanded = expandedPaySibIds.has(s.id);
+    const sibNames = sibs.map(sib => sib.name).join(', ');
+    const sibDetailHtml = (isExpanded && sibs.length) ? `<div class="pay-sib-detail" data-sib-detail="${s.id}">
+      <div class="pay-sub" style="font-weight:700">👫 형제자매 ${sibs.length}명${cycle === '3' ? ' · 3개월 결제는 집당 1건이라 대표자녀 금액만 표시합니다' : ''}</div>
+      ${sibs.map(sib => {
+        const sibCycle = payCycleOf(sib);
+        const sibAmt = Number(sib.paymentAmount) || 0;
+        const sibInfo = [
+          sibCycle ? PAY_CYCLE_LABEL[sibCycle] : '주기 미설정',
+          sibAmt ? fmtWon(sibAmt) + '원' : '금액 미입력',
+          sib.nextPaymentDate ? '다음 결제일 ' + sib.nextPaymentDate : ''
+        ].filter(Boolean).join(' · ');
+        return `<div class="pay-sib-line" data-sib-id="${sib.id}">
+          <span class="pay-sib-name" onclick="showStudentInfo('${sib.id}')">↳ ${sib.name}</span>
+          <span class="pay-sub">${sibInfo}</span>
+        </div>`;
+      }).join('')}
+    </div>` : '';
+    return `<div class="pay-row" data-main-id="${s.id}">
       <div class="pay-cell" data-l="학생">
         <div class="pay-name" onclick="showStudentInfo('${s.id}')">${s.name}</div>
+        ${sibs.length ? `<div><button type="button" class="pay-sib-toggle" onclick="togglePaySiblings('${s.id}')" aria-expanded="${isExpanded}">(+ 동생 ${sibNames}) ${isExpanded ? '▲' : '▼'}</button></div>` : ''}
         <div class="pay-sub">${s.parent ? s.parent + ' 학부모' : '학부모명 없음'}</div>
       </div>
       <div class="pay-cell" data-l="연락처">${s.phone ? `<span style="font-family:'Space Mono',monospace;font-size:.82rem">${s.phone}</span>` : '<span class="pay-sub">번호 없음</span>'}</div>
@@ -2007,6 +2089,7 @@ function renderPaymentSection() {
           ${hist.length ? `<button class="btn btn-secondary btn-sm" onclick="undoLastPayment('${s.id}')" title="마지막 납부 처리 되돌리기">↩ 납부 취소</button>` : ''}
         </div>
       </div>
+      ${sibDetailHtml}
     </div>`;
   }).join('');
 
@@ -2023,10 +2106,11 @@ async function loadPaymentSettings() {
     const snap = await db.collection('settings').doc(PAY_TEMPLATE_DOC).get();
     if (snap.exists) {
       const d = snap.data() || {};
-      if (d.template) paySmsTemplate = d.template;
+      // 예전 기본 문구가 저장돼 있으면 무시하고 새 기본 문구를 사용
+      if (d.template && !isLegacySmsTemplate(d.template)) paySmsTemplate = d.template;
     }
   } catch (e) {
-    try { const ls = localStorage.getItem(PAY_TEMPLATE_LS_KEY); if (ls) paySmsTemplate = ls; } catch (_) {}
+    try { const ls = localStorage.getItem(PAY_TEMPLATE_LS_KEY); if (ls && !isLegacySmsTemplate(ls)) paySmsTemplate = ls; } catch (_) {}
   }
   if (ta) ta.value = paySmsTemplate;
 }
@@ -2052,10 +2136,11 @@ function resetSmsTemplate() {
 
 function fillSmsTemplate(tpl, s) {
   const cycle = payCycleOf(s);
+  const total = payHouseholdTotal(s, activeSiblingsOf(s.id));
   return String(tpl || '')
     .replace(/\{학생명\}/g, s.name || '')
     .replace(/\{학부모명\}/g, s.parent || ((s.name || '') + ' 학부모'))
-    .replace(/\{금액\}/g, s.paymentAmount ? fmtWon(s.paymentAmount) : '')
+    .replace(/\{금액\}/g, total ? fmtWon(total) : '')
     .replace(/\{결제일\}/g, fmtDateKo(s.nextPaymentDate))
     .replace(/\{납부일\}/g, s.paymentDay ? ('매월 ' + s.paymentDay + '일') : '')
     .replace(/\{주기\}/g, cycle ? PAY_CYCLE_LABEL[cycle] : '');
@@ -2071,10 +2156,17 @@ function openSmsModal(id) {
   }
   smsTargetId = id;
   const cycle = payCycleOf(s);
+  const sibs = activeSiblingsOf(s.id);
+  const sibAmtTotal = paySiblingAmountsTotal(sibs);
+  const total = payHouseholdTotal(s, sibs);
+  const sibLabel = sibs.length ? ' · ' + sibs.map(x => x.name).join(', ') : '';
+  const amtLabel = (cycle === '1' && sibAmtTotal > 0)
+    ? `총 ${fmtWon(total)}원 (${s.name} ${fmtWon(Number(s.paymentAmount) || 0)} + ${sibs.filter(x => paySiblingAmount(x) > 0).map(x => `${x.name} ${fmtWon(paySiblingAmount(x))}`).join(' + ')})`
+    : (s.paymentAmount ? fmtWon(s.paymentAmount) + '원' : '금액 미설정');
   document.getElementById('pay-sms-recipient').innerHTML = `
-    <div>받는 사람: <strong>${s.parent || s.name}</strong> <span class="pay-sub">(${s.name} 학부모)</span></div>
+    <div>받는 사람: <strong>${s.parent || s.name}</strong> <span class="pay-sub">(${s.name}${sibLabel} 학부모)</span></div>
     <div>번호: <strong style="font-family:'Space Mono',monospace">${s.phone}</strong></div>
-    <div>결제: ${cycle ? PAY_CYCLE_LABEL[cycle] : '주기 미설정'} · ${s.paymentAmount ? fmtWon(s.paymentAmount) + '원' : '금액 미설정'} · ${s.paymentDay ? '매월 ' + s.paymentDay + '일' : '납부일 미설정'}</div>
+    <div>결제: ${cycle ? PAY_CYCLE_LABEL[cycle] : '주기 미설정'} · ${amtLabel} · ${s.paymentDay ? '매월 ' + s.paymentDay + '일' : '납부일 미설정'}</div>
     <div>다음 결제일: <strong>${s.nextPaymentDate || '-'}</strong></div>`;
   document.getElementById('pay-sms-body').value = fillSmsTemplate(paySmsTemplate, s);
   updateSmsCount();
@@ -2128,27 +2220,29 @@ function openMarkPaidModal(id) {
   pendingPayId = id;
   const cycle = payCycleOf(s);
   const due = s.nextPaymentDate || '';
-  const today = todayDate();
-  let next = '';
-  if (cycle) {
-    const months = Number(cycle);
-    let base = parseYmd(due) || today;
-    let guard = 0;
-    // 미납이 오래된 경우: 다음 결제일이 오늘 이후가 될 때까지 주기만큼 넘김
-    do { base = addMonthsKeepDay(base, months, s.paymentDay || base.getDate()); guard++; }
-    while (base <= today && guard < 36);
-    next = ymdOf(base);
-  }
+  const next = suggestNextPayDate(s);
+  const sibs = activeSiblingsOf(s.id);
+  const sibAmtTotal = paySiblingAmountsTotal(sibs);
+  const total = payHouseholdTotal(s, sibs);
+  const extSibs = paySiblingsToExtend(s);
+  const amtHtml = (cycle === '1' && sibAmtTotal > 0)
+    ? `<strong>총 ${fmtWon(total)}원</strong> <span class="pay-hint">(${s.name} ${fmtWon(Number(s.paymentAmount) || 0)} + ${sibs.filter(x => paySiblingAmount(x) > 0).map(x => `${x.name} ${fmtWon(paySiblingAmount(x))}`).join(' + ')})</span>`
+    : `<strong>${s.paymentAmount ? fmtWon(s.paymentAmount) + '원' : '미설정'}</strong>`;
+  const extHtml = extSibs.length
+    ? `<span class="pay-hint">함께 연장</span><span><strong>${extSibs.map(x => x.name).join(', ')}</strong> → ${extSibs.map(x => suggestNextPayDate(x)).join(', ')} <span class="pay-hint">(1개월)</span></span>`
+    : '';
+  const sibNameHtml = sibs.length ? ` <span class="pay-hint">(+ 동생 ${sibs.map(x => x.name).join(', ')})</span>` : '';
   document.getElementById('pay-mark-body').innerHTML = `
     <div style="display:grid;grid-template-columns:auto 1fr;gap:.35rem .8rem;font-size:.9rem">
-      <span class="pay-hint">학생</span><strong>${s.name}</strong>
+      <span class="pay-hint">학생</span><strong>${s.name}${sibNameHtml}</strong>
       <span class="pay-hint">학부모</span><span>${s.parent || '-'}${s.phone ? ' · ' + s.phone : ''}</span>
-      <span class="pay-hint">결제 금액</span><span><strong>${s.paymentAmount ? fmtWon(s.paymentAmount) + '원' : '미설정'}</strong></span>
+      <span class="pay-hint">결제 금액</span><span>${amtHtml}</span>
       <span class="pay-hint">결제 주기</span><span>${cycle ? PAY_CYCLE_LABEL[cycle] : '미설정'}${s.paymentDay ? ' · 매월 ' + s.paymentDay + '일' : ''}</span>
       <span class="pay-hint">납부일</span><span><strong>${todayYmd()}</strong> (오늘)</span>
       <span class="pay-hint">이전 결제일</span><span>${due || '-'}</span>
+      ${extHtml}
     </div>
-    <p class="pay-hint" style="margin-top:.7rem">${cycle ? `결제 주기(${PAY_CYCLE_LABEL[cycle]})에 맞춰 다음 결제일을 <strong>${next}</strong>로 제안했습니다. 다르면 아래에서 고치세요.` : '결제 주기가 미설정입니다. 아래에서 다음 결제일을 직접 정하거나, ✏️ 정보 수정에서 주기를 먼저 넣어 주세요.'}</p>`;
+    <p class="pay-hint" style="margin-top:.7rem">${cycle ? `결제 주기(${PAY_CYCLE_LABEL[cycle]})에 맞춰 다음 결제일을 <strong>${next}</strong>로 제안했습니다. 다르면 아래에서 고치세요.` : '결제 주기가 미설정입니다. 아래에서 다음 결제일을 직접 정하거나, ✏️ 정보 수정에서 주기를 먼저 넣어 주세요.'}${extSibs.length ? `<br>1개월 형제 결제라 동생(${extSibs.map(x => x.name).join(', ')})의 다음 결제일·최근 납부일도 함께 1개월 연장됩니다.` : ''}</p>`;
   const nd = document.getElementById('pay-mark-next');
   nd.value = next;
   openModal('pay-mark-modal');
@@ -2159,17 +2253,33 @@ async function confirmMarkPaid() {
   if (!s) return;
   const nextVal = document.getElementById('pay-mark-next').value || '';
   const today = todayYmd();
+  const sibs = activeSiblingsOf(s.id);
+  const extSibs = paySiblingsToExtend(s);
+  const sibReverts = extSibs.map(sib => ({
+    id: sib.id, name: sib.name,
+    nextPaymentDate: sib.nextPaymentDate || '',
+    lastPaidAt: sib.lastPaidAt || ''
+  }));
+  const sibNexts = extSibs.map(sib => ({ sib, next: suggestNextPayDate(sib) }));
   const hist = Array.isArray(s.paymentHistory) ? s.paymentHistory.slice() : [];
-  hist.push({ paidAt: today, amount: Number(s.paymentAmount) || 0, duePrev: s.nextPaymentDate || '', dueNext: nextVal, prevLastPaid: s.lastPaidAt || '' });
+  const entry = { paidAt: today, amount: payHouseholdTotal(s, sibs) || 0, duePrev: s.nextPaymentDate || '', dueNext: nextVal, prevLastPaid: s.lastPaidAt || '' };
+  if (sibReverts.length) entry.sibReverts = sibReverts;
+  hist.push(entry);
   while (hist.length > 40) hist.shift();
   const upd = { lastPaidAt: today, nextPaymentDate: nextVal, paymentHistory: hist };
   try {
     await db.collection('students').doc(s.id).update(upd);
     Object.assign(s, upd);
+    for (const { sib, next } of sibNexts) {
+      const su = { lastPaidAt: today, nextPaymentDate: next };
+      await db.collection('students').doc(sib.id).update(su);
+      Object.assign(sib, su);
+    }
     closeModal('pay-mark-modal');
     pendingPayId = null;
     renderPaymentSection();
-    toast(`${s.name} 납부 완료 ✓ 다음 결제일 ${nextVal || '미설정'}`, 'success');
+    const sibMsg = sibNexts.length ? ` (${sibNexts.map(x => x.sib.name).join(', ')} 함께 연장)` : '';
+    toast(`${s.name} 납부 완료 ✓ 다음 결제일 ${nextVal || '미설정'}${sibMsg}`, 'success');
   } catch (e) {
     toast('저장 실패: ' + e.message, 'error');
   }
@@ -2181,7 +2291,9 @@ async function undoLastPayment(id) {
   const hist = Array.isArray(s.paymentHistory) ? s.paymentHistory.slice() : [];
   if (!hist.length) { toast('되돌릴 납부 기록이 없습니다', 'error'); return; }
   const last = hist.pop();
-  const msg = `마지막 납부 처리를 취소할까요?\n\n${last.paidAt} 납부 처리 → 다음 결제일을 ${last.duePrev || '미설정'}로 되돌립니다.`;
+  const sibReverts = Array.isArray(last.sibReverts) ? last.sibReverts : [];
+  let msg = `마지막 납부 처리를 취소할까요?\n\n${last.paidAt} 납부 처리 → 다음 결제일을 ${last.duePrev || '미설정'}로 되돌립니다.`;
+  if (sibReverts.length) msg += `\n함께 되돌리는 동생: ${sibReverts.map(x => `${x.name} → ${x.nextPaymentDate || '미설정'}`).join(', ')}`;
   if (!confirm(msg)) return;
   const upd = {
     nextPaymentDate: last.duePrev || '',
@@ -2193,6 +2305,13 @@ async function undoLastPayment(id) {
   try {
     await db.collection('students').doc(s.id).update(upd);
     Object.assign(s, upd);
+    for (const r of sibReverts) {
+      const sib = allStudents.find(x => x.id === r.id);
+      if (!sib) continue;
+      const su = { nextPaymentDate: r.nextPaymentDate || '', lastPaidAt: r.lastPaidAt || '' };
+      await db.collection('students').doc(sib.id).update(su);
+      Object.assign(sib, su);
+    }
     renderPaymentSection();
     toast('납부 처리를 되돌렸습니다', 'success');
   } catch (e) {
