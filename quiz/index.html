@@ -348,6 +348,39 @@ body.ready .page.active{display:block;}
   /* 버튼 더 크게 */
   .btn-sm{padding:.45rem .9rem;font-size:.82rem;}
 }
+
+/* ── 결제 관리 탭 */
+.pay-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.75rem;margin-bottom:1rem;}
+.pay-stat{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:.9rem 1rem;cursor:pointer;text-align:left;color:var(--text);font-family:inherit;transition:all .15s;}
+.pay-stat:hover{border-color:var(--accent);}
+.pay-stat.active{border-color:var(--accent);box-shadow:0 0 0 3px rgba(108,143,255,.15);}
+.pay-stat .num{font-size:1.7rem;font-weight:900;line-height:1.1;}
+.pay-stat .lbl{font-size:.78rem;color:var(--text-dim);margin-top:.15rem;}
+.pay-head,.pay-row{display:grid;grid-template-columns:1.2fr .95fr .95fr .85fr 1fr 2fr;gap:.5rem;align-items:center;padding:.7rem 1rem;}
+.pay-head{font-size:.75rem;letter-spacing:.03em;color:var(--text-dim);border-bottom:1px solid var(--border);}
+.pay-row{border-bottom:1px solid rgba(46,51,80,.4);font-size:.86rem;}
+.pay-row:last-child{border-bottom:none;}
+.pay-row:hover{background:rgba(108,143,255,.04);}
+.pay-cell{min-width:0;overflow-wrap:anywhere;}
+.pay-name{font-weight:700;color:var(--accent);cursor:pointer;}
+.pay-sub{font-size:.75rem;color:var(--text-dim);}
+.pay-btns{display:flex;gap:.3rem;flex-wrap:wrap;}
+.pay-hint{font-size:.78rem;color:var(--text-dim);}
+.pay-hint code{background:var(--surface2);padding:.05rem .3rem;border-radius:4px;font-family:'Space Mono',monospace;font-size:.72rem;}
+.pay-badge{display:inline-flex;align-items:center;padding:.15rem .5rem;border-radius:100px;font-size:.72rem;font-weight:700;white-space:nowrap;}
+.pay-badge.overdue{background:rgba(255,92,92,.15);color:var(--danger);}
+.pay-badge.thisweek{background:rgba(255,193,79,.18);color:var(--warning);}
+.pay-badge.upcoming{background:rgba(108,143,255,.15);color:var(--accent);}
+.pay-badge.unset{background:var(--surface2);color:var(--text-dim);}
+@media(max-width:768px){
+  .mobile-tab{font-size:9.5px;}
+  .pay-head{display:none;}
+  .pay-row{grid-template-columns:1fr 1fr;gap:.4rem .7rem;padding:.85rem .9rem;}
+  .pay-cell::before{content:attr(data-l);display:block;font-size:.66rem;color:var(--text-dim);letter-spacing:.02em;}
+  .pay-cell.full{grid-column:1/-1;}
+  .pay-stats{grid-template-columns:1fr 1fr;}
+  .pay-stat .num{font-size:1.4rem;}
+}
 </style>
 <script>
 // 핀치줌 완전 차단
@@ -396,7 +429,7 @@ window.addEventListener('load', repositionTabbar);
 
 <div id="admin-page" class="page">
   <header class="app-header">
-    <div class="app-logo">📚 독서<span>퀴즈</span> <small style="font-size:.7rem;color:var(--text-dim)">관리자 · v1110e</small></div>
+    <div class="app-logo">📚 독서<span>퀴즈</span> <small style="font-size:.7rem;color:var(--text-dim)">관리자 · v1111p</small></div>
     <button class="btn btn-secondary btn-sm" onclick="adminLogout()">로그아웃</button>
   </header>
   <div class="admin-layout">
@@ -404,6 +437,7 @@ window.addEventListener('load', repositionTabbar);
       <nav class="sidebar-nav">
         <div class="nav-item active" id="nav-dashboard" onclick="showSection('dashboard')"><span>📊</span> 대시보드</div>
         <div class="nav-item" id="nav-students" onclick="showSection('students')"><span>👤</span> 학생 관리</div>
+        <div class="nav-item" id="nav-payment" onclick="showSection('payment')"><span>💳</span> 결제 관리</div>
         <div class="nav-item" id="nav-timetable" onclick="showSection('timetable')"><span>🗓</span> 시간표</div>
         <div class="nav-item" id="nav-books" onclick="showSection('books')"><span>📖</span> 책/퀴즈 관리</div>
         <div class="nav-item" id="nav-words" onclick="showSection('words')"><span>📗</span> 단어장 관리</div>
@@ -662,6 +696,53 @@ happy - 행복한 - He looks very happy today."></textarea>
         </div>
       </section>
 
+      <section id="section-payment" class="admin-section">
+        <div class="section-title">결제 관리</div>
+        <div class="pay-stats">
+          <button type="button" class="pay-stat" id="pay-stat-thisweek" onclick="setPaymentFilter('thisweek')">
+            <div class="num" id="pay-cnt-thisweek" style="color:var(--warning)">0</div>
+            <div class="lbl">이번 주 결제 대상 (월~일)</div>
+          </button>
+          <button type="button" class="pay-stat" id="pay-stat-overdue" onclick="setPaymentFilter('overdue')">
+            <div class="num" id="pay-cnt-overdue" style="color:var(--danger)">0</div>
+            <div class="lbl">미납자</div>
+          </button>
+          <button type="button" class="pay-stat" id="pay-stat-set" onclick="setPaymentFilter('set')">
+            <div class="num" id="pay-cnt-set">0</div>
+            <div class="lbl">전체 결제 설정 회원</div>
+          </button>
+          <button type="button" class="pay-stat" id="pay-stat-unset" onclick="setPaymentFilter('unset')">
+            <div class="num" id="pay-cnt-unset" style="color:var(--text-dim)">0</div>
+            <div class="lbl">미설정 회원</div>
+          </button>
+        </div>
+        <div class="card" style="padding:0;overflow:visible">
+          <div style="padding:.85rem 1rem;border-bottom:1px solid var(--border);display:flex;gap:.6rem;align-items:center;flex-wrap:wrap">
+            <input type="text" id="pay-search-input" class="form-input" style="max-width:210px"
+              placeholder="이름 · 학부모명 · 번호 검색..." oninput="renderPaymentSection()">
+            <span class="pay-hint" id="pay-week-label"></span>
+            <button type="button" class="btn btn-secondary btn-sm" style="margin-left:auto" onclick="setPaymentFilter('all')">전체 보기</button>
+          </div>
+          <div id="payment-list-wrap" style="padding:0 1rem 1rem">
+            <div class="empty-state"><div class="empty-icon">💳</div>결제 정보가 없습니다</div>
+          </div>
+        </div>
+        <div class="card" style="padding:1rem 1.25rem">
+          <details id="pay-template-details">
+            <summary style="cursor:pointer;font-weight:700;font-size:.92rem">⚙️ 기본 문자 문구 설정</summary>
+            <p class="pay-hint" style="margin-top:.7rem">
+              사용할 수 있는 변수: <code>{학생명}</code> <code>{학부모명}</code> <code>{금액}</code>
+              <code>{결제일}</code>(다음 결제일) <code>{납부일}</code>(매월 N일) <code>{주기}</code>
+            </p>
+            <textarea class="form-textarea" id="pay-sms-template" style="min-height:92px;margin-top:.5rem"></textarea>
+            <div style="display:flex;gap:.5rem;justify-content:flex-end;margin-top:.6rem">
+              <button type="button" class="btn btn-secondary btn-sm" onclick="resetSmsTemplate()">기본값으로</button>
+              <button type="button" class="btn btn-primary btn-sm" onclick="saveSmsTemplate()">문구 저장</button>
+            </div>
+          </details>
+        </div>
+      </section>
+
     </main>
   </div>
 
@@ -672,6 +753,9 @@ happy - 행복한 - He looks very happy today."></textarea>
     </button>
     <button class="mobile-tab" id="mob-students" onclick="showSection('students')">
       <span class="tab-icon">👤</span><span>학생</span>
+    </button>
+    <button class="mobile-tab" id="mob-payment" onclick="showSection('payment')">
+      <span class="tab-icon">💳</span><span>결제</span>
     </button>
     <button class="mobile-tab" id="mob-timetable" onclick="showSection('timetable')">
       <span class="tab-icon">🗓</span><span>시간표</span>
@@ -902,6 +986,51 @@ happy - 행복한 - He looks very happy today."></textarea>
       <label class="form-label">기타사항</label>
       <input type="text" class="form-input" id="student-note-input" placeholder="특이사항, 메모 등">
     </div>
+
+    <!-- 결제 정보 -->
+    <div style="border-top:1px solid var(--border);margin:.25rem 0 1rem;padding-top:.9rem">
+      <label class="form-label" style="font-weight:700;color:var(--text);margin-bottom:.5rem">💳 결제 정보</label>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">결제 주기</label>
+          <select class="form-select" id="student-paycycle-input" onchange="onPayCycleChange()">
+            <option value="">미설정</option>
+            <option value="1">1개월</option>
+            <option value="3">3개월</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">결제 금액(원)</label>
+          <input type="text" inputmode="numeric" class="form-input" id="student-payamount-input"
+            placeholder="예) 260,000" oninput="fmtAmountInput(this)">
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">매월 납부일</label>
+          <select class="form-select" id="student-payday-input" onchange="onPayDayChange()">
+            <option value="">-- 선택 --</option>
+            <option value="1">1일</option><option value="2">2일</option><option value="3">3일</option>
+            <option value="4">4일</option><option value="5">5일</option><option value="6">6일</option>
+            <option value="7">7일</option><option value="8">8일</option><option value="9">9일</option>
+            <option value="10">10일</option><option value="11">11일</option><option value="12">12일</option>
+            <option value="13">13일</option><option value="14">14일</option><option value="15">15일</option>
+            <option value="16">16일</option><option value="17">17일</option><option value="18">18일</option>
+            <option value="19">19일</option><option value="20">20일</option><option value="21">21일</option>
+            <option value="22">22일</option><option value="23">23일</option><option value="24">24일</option>
+            <option value="25">25일</option><option value="26">26일</option><option value="27">27일</option>
+            <option value="28">28일</option><option value="29">29일</option><option value="30">30일</option>
+            <option value="31">31일(말일 보정)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">다음 결제일</label>
+          <input type="date" class="form-input" id="student-nextpay-input" onchange="onPayDateManual()">
+        </div>
+      </div>
+      <div class="pay-hint" style="margin-top:-.4rem">주기와 납부일을 고르면 오늘 기준 가장 가까운 결제일을 자동으로 넣어 줍니다. 직접 고쳐도 됩니다.</div>
+    </div>
+
     <div class="modal-footer">
       <button class="btn btn-secondary" onclick="closeModal('student-modal')">취소</button>
       <button class="btn btn-primary" id="student-modal-btn" onclick="addStudent()">추가</button>
@@ -931,6 +1060,38 @@ happy - 행복한 - He looks very happy today."></textarea>
     <div class="modal-footer">
       <button class="btn btn-secondary" onclick="closeModal('student-info-modal')">닫기</button>
       <button class="btn btn-primary" onclick="openEditStudent(viewingStudentId)">✏️ 수정</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="pay-mark-modal">
+  <div class="modal" style="max-width:460px">
+    <div class="modal-title">✅ 납부 완료 처리 <button class="modal-close" onclick="closeModal('pay-mark-modal')">✕</button></div>
+    <div id="pay-mark-body"></div>
+    <div class="form-group" style="margin-top:.85rem">
+      <label class="form-label">다음 결제일</label>
+      <input type="date" class="form-input" id="pay-mark-next">
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal('pay-mark-modal')">취소</button>
+      <button class="btn btn-success" onclick="confirmMarkPaid()">납부 완료 저장</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="pay-sms-modal">
+  <div class="modal" style="max-width:480px">
+    <div class="modal-title">📱 문자 보내기 <button class="modal-close" onclick="closeModal('pay-sms-modal')">✕</button></div>
+    <div id="pay-sms-recipient" style="padding:.75rem .9rem;background:var(--bg);border-radius:8px;font-size:.86rem;line-height:1.7;margin-bottom:.8rem"></div>
+    <div class="form-group">
+      <label class="form-label">문자 내용 <span class="pay-hint">(보내기 전에 고칠 수 있습니다)</span></label>
+      <textarea class="form-textarea" id="pay-sms-body" style="min-height:120px" oninput="updateSmsCount()"></textarea>
+      <div class="pay-hint" id="pay-sms-count" style="margin-top:.3rem"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-secondary" onclick="closeModal('pay-sms-modal')">닫기</button>
+      <button class="btn btn-secondary" onclick="copySmsBody()">복사</button>
+      <button class="btn btn-primary" onclick="openSmsApp()">문자 앱 열기</button>
     </div>
   </div>
 </div>
@@ -1166,7 +1327,7 @@ function adminLogout() {
 
 // ── ADMIN INIT
 async function initAdmin() {
-  await Promise.all([loadStudents(), loadSeries()]);
+  await Promise.all([loadStudents(), loadSeries(), loadPaymentSettings()]);
   await Promise.all([loadDashboard(), loadResults(), loadQuizList()]);
 }
 
@@ -1180,6 +1341,7 @@ function showSection(name) {
   if (mobTab) mobTab.classList.add('active');
   if (name === 'timetable') renderTimetable();
   if (name === 'words') loadWordbookList();
+  if (name === 'payment') renderPaymentSection();
 }
 
 // ── DASHBOARD
@@ -1248,6 +1410,7 @@ async function loadStudents() {
   allStudents.sort((a,b) => a.name.localeCompare(b.name, 'ko'));
   renderStudentsTable();
   renderWithdrawnTable();
+  renderPaymentSection();
   // 결과 필터는 활성 학생만
   document.getElementById('result-filter-student').innerHTML =
     '<option value="">전체 학생</option>' + allStudents.filter(s=>!s.withdrawn).map(s=>`<option value="${s.id}">${s.name}</option>`).join('');
@@ -1535,6 +1698,10 @@ async function addStudent() {
     parent: document.getElementById('student-parent-input').value.trim() || '',
     phone: document.getElementById('student-phone-input').value.trim() || '',
     note: document.getElementById('student-note-input').value.trim() || '',
+    payCycle: document.getElementById('student-paycycle-input').value || '',
+    paymentAmount: Number(amountDigits()) || 0,
+    paymentDay: document.getElementById('student-payday-input').value ? Number(document.getElementById('student-payday-input').value) : '',
+    nextPaymentDate: document.getElementById('student-nextpay-input').value || '',
     active: true,
   };
 
@@ -1561,12 +1728,14 @@ async function addStudent() {
 
 function resetStudentModal() {
   ['student-name-input','student-school-input','student-parent-input','student-phone-input','student-note-input',
-   'sibling-main-search','sibling-main-id'].forEach(id=>{
+   'sibling-main-search','sibling-main-id','student-payamount-input','student-nextpay-input'].forEach(id=>{
     const el=document.getElementById(id); if(el) el.value='';
   });
-  ['student-joindate-input','student-grade-input','student-day-input','student-time-input'].forEach(id=>{
+  ['student-joindate-input','student-grade-input','student-day-input','student-time-input',
+   'student-paycycle-input','student-payday-input'].forEach(id=>{
     const el=document.getElementById(id); if(el) el.value='';
   });
+  payDateAuto = '';
   const selEl = document.getElementById('sibling-main-selected');
   if (selEl) { selEl.style.display='none'; selEl.textContent=''; }
   const resEl = document.getElementById('sibling-main-results');
@@ -1595,6 +1764,12 @@ function openEditStudent(studentId) {
   document.getElementById('student-parent-input').value = s.parent||'';
   document.getElementById('student-phone-input').value = s.phone||'';
   document.getElementById('student-note-input').value = s.note||'';
+  // 결제 정보
+  document.getElementById('student-paycycle-input').value = payCycleOf(s);
+  document.getElementById('student-payamount-input').value = s.paymentAmount ? Number(s.paymentAmount).toLocaleString('ko-KR') : '';
+  document.getElementById('student-payday-input').value = s.paymentDay ? String(s.paymentDay) : '';
+  document.getElementById('student-nextpay-input').value = s.nextPaymentDate || '';
+  payDateAuto = ''; // 이미 저장된 날짜는 사용자가 고른 것으로 보고 자동 제안하지 않음
   // 구분 표시
   setStudentType(s.studentType||'main');
   if (s.studentType==='sibling' && s.mainStudentId) {
@@ -1667,8 +1842,411 @@ function showStudentInfo(studentId) {
       <div><div class="info-label">학부모명</div><div class="info-val">${s.parent||'-'}</div></div>
       <div><div class="info-label">전화번호</div><div class="info-val">${s.phone||'-'}</div></div>
     </div>
-    ${s.note?`<div style="margin-top:1rem;padding:.75rem;background:var(--bg);border-radius:8px;font-size:.875rem"><span class="text-dim">기타:</span> ${s.note}</div>`:''}`;
+    ${s.note?`<div style="margin-top:1rem;padding:.75rem;background:var(--bg);border-radius:8px;font-size:.875rem"><span class="text-dim">기타:</span> ${s.note}</div>`:''}
+    ${payFieldsHtml(s)}`;
   openModal('student-info-modal');
+}
+
+// ── 결제 관리 ───────────────────────────────────────────────
+const PAY_DEFAULT_AMOUNT = { '1': 260000, '3': 450000 };
+const PAY_CYCLE_LABEL = { '1': '1개월', '3': '3개월', '': '미설정' };
+const PAY_DEFAULT_SMS_TEMPLATE = '[독서퀴즈] {학부모명}님, {학생명} 학생 수강료({주기}, {금액}원) 납부일({결제일}) 안내드립니다.';
+const PAY_TEMPLATE_DOC = 'paymentSmsTemplate';
+const PAY_TEMPLATE_LS_KEY = 'bq_pay_sms_template';
+let paySmsTemplate = PAY_DEFAULT_SMS_TEMPLATE;
+let paymentFilter = 'all';
+let pendingPayId = null, smsTargetId = null, payDateAuto = '';
+
+function pad2(n) { return String(n).padStart(2, '0'); }
+function ymdOf(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+function todayYmd() { return ymdOf(new Date()); }
+function parseYmd(s) {
+  if (!s || typeof s !== 'string') return null;
+  const p = s.split('-').map(Number);
+  if (p.length < 3 || !p[0] || !p[1] || !p[2]) return null;
+  const d = new Date(p[0], p[1] - 1, p[2]);
+  return isNaN(d.getTime()) ? null : d;
+}
+function todayDate() { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); }
+function fmtDateKo(s) { const d = parseYmd(s); return d ? (d.getMonth() + 1) + '월 ' + d.getDate() + '일' : '-'; }
+function fmtWon(n) { return (Number(n) || 0).toLocaleString('ko-KR'); }
+function fmtDateTimeShort(v) {
+  if (!v) return '';
+  if (typeof v === 'object' && v.seconds) return ymdOf(new Date(v.seconds * 1000)).slice(5).replace('-', '/');
+  const s = String(v);
+  return s.length > 10 ? s.slice(5, 16).replace('-', '/') : s.slice(5).replace('-', '/');
+}
+function isActiveStudent(s) { return !!s && !s.withdrawn && s.status !== 'withdrawn'; }
+function payCycleOf(s) { const c = String((s && s.payCycle) || ''); return (c === '1' || c === '3') ? c : ''; }
+function isPayConfigured(s) { return !!(payCycleOf(s) || s.paymentDay || s.nextPaymentDate); }
+
+// 이번 주 월요일~일요일 (오늘 기준)
+function payWeek() {
+  const t = todayDate();
+  const dow = t.getDay(); // 0=일
+  const offset = (dow === 0 ? -6 : 1 - dow);
+  const start = new Date(t); start.setDate(t.getDate() + offset);
+  const end = new Date(start); end.setDate(start.getDate() + 6);
+  return { start, end };
+}
+// 해당 월의 day일 (말일 보정: 31일 → 2월 28/29일)
+function clampDate(year, monthIdx, day) {
+  const base = new Date(year, monthIdx, 1);
+  const lastDay = new Date(base.getFullYear(), base.getMonth() + 1, 0).getDate();
+  return new Date(base.getFullYear(), base.getMonth(), Math.min(day, lastDay));
+}
+// 오늘 기준 가장 가까운 납부일(오늘이면 오늘)
+function nearestPayDate(day) {
+  const t = todayDate();
+  for (let i = 0; i < 14; i++) {
+    const cand = clampDate(t.getFullYear(), t.getMonth() + i, day);
+    if (cand >= t) return cand;
+  }
+  return null;
+}
+function addMonthsKeepDay(base, months, day) {
+  const d = base instanceof Date ? base : (parseYmd(base) || todayDate());
+  return clampDate(d.getFullYear(), d.getMonth() + months, day || d.getDate());
+}
+
+function payStatusOf(s, week) {
+  week = week || payWeek();
+  if (!s.nextPaymentDate) return { key: 'unset', label: '미설정' };
+  const d = parseYmd(s.nextPaymentDate);
+  if (!d) return { key: 'unset', label: '미설정' };
+  if (d < week.start) return { key: 'overdue', label: '미납' };
+  if (d <= week.end) return { key: 'thisweek', label: '이번 주' };
+  return { key: 'upcoming', label: '예정' };
+}
+function payBadge(s, week) {
+  const st = payStatusOf(s, week);
+  return `<span class="pay-badge ${st.key}">${st.label}</span>`;
+}
+function digitsOf(v) { return String(v || '').replace(/[^0-9+]/g, ''); }
+
+function setPaymentFilter(f) {
+  paymentFilter = (paymentFilter === f && f !== 'all') ? 'all' : f;
+  renderPaymentSection();
+}
+
+function renderPaymentSection() {
+  const wrap = document.getElementById('payment-list-wrap');
+  if (!wrap) return;
+  const week = payWeek();
+  const wl = document.getElementById('pay-week-label');
+  if (wl) wl.textContent = '이번 주 ' + fmtDateKo(ymdOf(week.start)) + ' ~ ' + fmtDateKo(ymdOf(week.end));
+
+  // 탈퇴 학생은 결제 대상·미납자에서 완전 제외
+  const actives = allStudents.filter(isActiveStudent);
+  const stat = { thisweek: 0, overdue: 0, set: 0, unset: 0 };
+  actives.forEach(s => {
+    const k = payStatusOf(s, week).key;
+    if (k === 'thisweek') stat.thisweek++;
+    if (k === 'overdue') stat.overdue++;
+    if (isPayConfigured(s)) stat.set++; else stat.unset++;
+  });
+  ['thisweek', 'overdue', 'set', 'unset'].forEach(k => {
+    const n = document.getElementById('pay-cnt-' + k); if (n) n.textContent = stat[k];
+    const card = document.getElementById('pay-stat-' + k); if (card) card.classList.toggle('active', paymentFilter === k);
+  });
+
+  const kw = (document.getElementById('pay-search-input')?.value || '').trim();
+  let list = actives.filter(s => {
+    if (paymentFilter === 'thisweek') return payStatusOf(s, week).key === 'thisweek';
+    if (paymentFilter === 'overdue') return payStatusOf(s, week).key === 'overdue';
+    if (paymentFilter === 'set') return isPayConfigured(s);
+    if (paymentFilter === 'unset') return !isPayConfigured(s);
+    return true;
+  });
+  if (kw) {
+    list = list.filter(s => (s.name || '').includes(kw) || (s.parent || '').includes(kw) || (s.phone || '').includes(kw));
+  }
+  const order = { overdue: 0, thisweek: 1, upcoming: 2, unset: 3 };
+  list = list.slice().sort((a, b) => {
+    const oa = order[payStatusOf(a, week).key], ob = order[payStatusOf(b, week).key];
+    if (oa !== ob) return oa - ob;
+    const da = a.nextPaymentDate || '9999-99-99', db = b.nextPaymentDate || '9999-99-99';
+    if (da !== db) return da < db ? -1 : 1;
+    return (a.name || '').localeCompare(b.name || '', 'ko');
+  });
+
+  if (!actives.length) {
+    wrap.innerHTML = '<div class="empty-state"><div class="empty-icon">👤</div>등록된 학생이 없습니다</div>';
+    return;
+  }
+  if (!list.length) {
+    const msg = paymentFilter === 'unset' ? '결제 정보가 미설정인 학생이 없습니다' : '해당하는 학생이 없습니다';
+    wrap.innerHTML = `<div class="empty-state"><div class="empty-icon">🔍</div>${msg}</div>`;
+    return;
+  }
+
+  const rows = list.map(s => {
+    const hist = Array.isArray(s.paymentHistory) ? s.paymentHistory : [];
+    const cycle = payCycleOf(s);
+    const cycleTxt = cycle ? PAY_CYCLE_LABEL[cycle] : '<span class="pay-sub">미설정</span>';
+    const amountTxt = s.paymentAmount ? fmtWon(s.paymentAmount) + '원' : '<span class="pay-sub">-</span>';
+    const dayTxt = s.paymentDay ? '매월 ' + s.paymentDay + '일' : '<span class="pay-sub">-</span>';
+    const nextTxt = s.nextPaymentDate || '<span class="pay-sub">-</span>';
+    const lastPaid = s.lastPaidAt ? String(s.lastPaidAt) : '-';
+    const lastSms = s.lastSmsSentAt ? fmtDateTimeShort(s.lastSmsSentAt) : '-';
+    const hasPhone = !!digitsOf(s.phone);
+    return `<div class="pay-row">
+      <div class="pay-cell" data-l="학생">
+        <div class="pay-name" onclick="showStudentInfo('${s.id}')">${s.name}</div>
+        <div class="pay-sub">${s.parent ? s.parent + ' 학부모' : '학부모명 없음'}</div>
+      </div>
+      <div class="pay-cell" data-l="연락처">${s.phone ? `<span style="font-family:'Space Mono',monospace;font-size:.82rem">${s.phone}</span>` : '<span class="pay-sub">번호 없음</span>'}</div>
+      <div class="pay-cell" data-l="결제 정보">${cycleTxt}<br>${amountTxt}<br>${dayTxt}</div>
+      <div class="pay-cell" data-l="다음 결제일"><div style="white-space:nowrap">${nextTxt}</div><div style="margin-top:.15rem">${payBadge(s, week)}</div></div>
+      <div class="pay-cell pay-sub" data-l="최근 기록">납부 ${lastPaid}<br>문자 ${lastSms}</div>
+      <div class="pay-cell full" data-l="">
+        <div class="pay-btns">
+          <button class="btn btn-primary btn-sm" onclick="openSmsModal('${s.id}')" title="${hasPhone ? '학부모 번호로 문자 앱 열기' : '전화번호 없음'}">📱 문자 보내기</button>
+          <button class="btn btn-success btn-sm" onclick="openMarkPaidModal('${s.id}')">✅ 납부 완료</button>
+          <button class="btn btn-secondary btn-sm" onclick="openEditStudent('${s.id}')">✏️ 정보 수정</button>
+          ${hist.length ? `<button class="btn btn-secondary btn-sm" onclick="undoLastPayment('${s.id}')" title="마지막 납부 처리 되돌리기">↩ 납부 취소</button>` : ''}
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+
+  wrap.innerHTML = `<div class="pay-table">
+    <div class="pay-head"><div>학생</div><div>연락처</div><div>결제 정보</div><div>다음 결제일</div><div>최근 기록</div><div>관리</div></div>
+    ${rows}
+  </div>`;
+}
+
+// ── 기본 문자 문구 (Firestore settings/paymentSmsTemplate, 실패 시 localStorage)
+async function loadPaymentSettings() {
+  const ta = document.getElementById('pay-sms-template');
+  try {
+    const snap = await db.collection('settings').doc(PAY_TEMPLATE_DOC).get();
+    if (snap.exists) {
+      const d = snap.data() || {};
+      if (d.template) paySmsTemplate = d.template;
+    }
+  } catch (e) {
+    try { const ls = localStorage.getItem(PAY_TEMPLATE_LS_KEY); if (ls) paySmsTemplate = ls; } catch (_) {}
+  }
+  if (ta) ta.value = paySmsTemplate;
+}
+
+async function saveSmsTemplate() {
+  const ta = document.getElementById('pay-sms-template');
+  const val = (ta.value || '').trim();
+  if (!val) { toast('문구를 입력하세요', 'error'); return; }
+  paySmsTemplate = val;
+  try { localStorage.setItem(PAY_TEMPLATE_LS_KEY, val); } catch (_) {}
+  try {
+    await db.collection('settings').doc(PAY_TEMPLATE_DOC).set({ template: val, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+    toast('기본 문자 문구를 저장했습니다 ✓', 'success');
+  } catch (e) {
+    toast('서버 저장이 안 돼 이 브라우저에만 저장했습니다', 'error');
+  }
+}
+
+function resetSmsTemplate() {
+  const ta = document.getElementById('pay-sms-template');
+  if (ta) ta.value = PAY_DEFAULT_SMS_TEMPLATE;
+}
+
+function fillSmsTemplate(tpl, s) {
+  const cycle = payCycleOf(s);
+  return String(tpl || '')
+    .replace(/\{학생명\}/g, s.name || '')
+    .replace(/\{학부모명\}/g, s.parent || ((s.name || '') + ' 학부모'))
+    .replace(/\{금액\}/g, s.paymentAmount ? fmtWon(s.paymentAmount) : '')
+    .replace(/\{결제일\}/g, fmtDateKo(s.nextPaymentDate))
+    .replace(/\{납부일\}/g, s.paymentDay ? ('매월 ' + s.paymentDay + '일') : '')
+    .replace(/\{주기\}/g, cycle ? PAY_CYCLE_LABEL[cycle] : '');
+}
+
+// ── 문자 보내기
+function openSmsModal(id) {
+  const s = allStudents.find(x => x.id === id);
+  if (!s) return;
+  if (!digitsOf(s.phone)) {
+    toast('전화번호가 없습니다. ✏️ 정보 수정에서 학부모 번호를 먼저 입력하세요.', 'error');
+    return;
+  }
+  smsTargetId = id;
+  const cycle = payCycleOf(s);
+  document.getElementById('pay-sms-recipient').innerHTML = `
+    <div>받는 사람: <strong>${s.parent || s.name}</strong> <span class="pay-sub">(${s.name} 학부모)</span></div>
+    <div>번호: <strong style="font-family:'Space Mono',monospace">${s.phone}</strong></div>
+    <div>결제: ${cycle ? PAY_CYCLE_LABEL[cycle] : '주기 미설정'} · ${s.paymentAmount ? fmtWon(s.paymentAmount) + '원' : '금액 미설정'} · ${s.paymentDay ? '매월 ' + s.paymentDay + '일' : '납부일 미설정'}</div>
+    <div>다음 결제일: <strong>${s.nextPaymentDate || '-'}</strong></div>`;
+  document.getElementById('pay-sms-body').value = fillSmsTemplate(paySmsTemplate, s);
+  updateSmsCount();
+  openModal('pay-sms-modal');
+}
+
+function updateSmsCount() {
+  const el = document.getElementById('pay-sms-count');
+  if (!el) return;
+  const txt = document.getElementById('pay-sms-body')?.value || '';
+  let bytes = 0;
+  for (const ch of txt) bytes += (ch.charCodeAt(0) > 127 ? 2 : 1);
+  el.textContent = `${txt.length}자 · ${bytes}바이트 (${bytes <= 90 ? 'SMS' : 'LMS'})`;
+}
+
+function copySmsBody() {
+  const txt = document.getElementById('pay-sms-body')?.value || '';
+  navigator.clipboard.writeText(txt)
+    .then(() => toast('문자 내용을 복사했습니다 📋', 'success'))
+    .catch(() => toast('복사에 실패했습니다', 'error'));
+}
+
+function openSmsApp() {
+  const s = allStudents.find(x => x.id === smsTargetId);
+  if (!s) return;
+  const body = document.getElementById('pay-sms-body').value || '';
+  const num = String(s.phone || '').replace(/[^0-9+]/g, '');
+  if (!num) { toast('전화번호가 없습니다', 'error'); return; }
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const href = 'sms:' + num + (ios ? '&' : '?') + 'body=' + encodeURIComponent(body);
+  // 문자 앱을 여는 순간 발송 시각을 기록 (실제 전송 여부는 사용자가 문자 앱에서 확인)
+  const now = new Date();
+  const stamp = ymdOf(now) + ' ' + pad2(now.getHours()) + ':' + pad2(now.getMinutes());
+  s.lastSmsSentAt = stamp;
+  db.collection('students').doc(s.id).update({ lastSmsSentAt: stamp, lastSmsBody: body }).catch(() => {});
+  closeModal('pay-sms-modal');
+  renderPaymentSection();
+  openSmsHref(href);
+  toast('문자 앱을 열었습니다 · 발송 기록을 남겼습니다', 'success');
+}
+
+// 문자 앱 호출 (테스트에서 이 함수만 갈아끼워 확인할 수 있게 분리)
+function openSmsHref(href) {
+  try { location.href = href; } catch (e) {}
+}
+
+// ── 납부 완료
+function openMarkPaidModal(id) {
+  const s = allStudents.find(x => x.id === id);
+  if (!s) return;
+  pendingPayId = id;
+  const cycle = payCycleOf(s);
+  const due = s.nextPaymentDate || '';
+  const today = todayDate();
+  let next = '';
+  if (cycle) {
+    const months = Number(cycle);
+    let base = parseYmd(due) || today;
+    let guard = 0;
+    // 미납이 오래된 경우: 다음 결제일이 오늘 이후가 될 때까지 주기만큼 넘김
+    do { base = addMonthsKeepDay(base, months, s.paymentDay || base.getDate()); guard++; }
+    while (base <= today && guard < 36);
+    next = ymdOf(base);
+  }
+  document.getElementById('pay-mark-body').innerHTML = `
+    <div style="display:grid;grid-template-columns:auto 1fr;gap:.35rem .8rem;font-size:.9rem">
+      <span class="pay-hint">학생</span><strong>${s.name}</strong>
+      <span class="pay-hint">학부모</span><span>${s.parent || '-'}${s.phone ? ' · ' + s.phone : ''}</span>
+      <span class="pay-hint">결제 금액</span><span><strong>${s.paymentAmount ? fmtWon(s.paymentAmount) + '원' : '미설정'}</strong></span>
+      <span class="pay-hint">결제 주기</span><span>${cycle ? PAY_CYCLE_LABEL[cycle] : '미설정'}${s.paymentDay ? ' · 매월 ' + s.paymentDay + '일' : ''}</span>
+      <span class="pay-hint">납부일</span><span><strong>${todayYmd()}</strong> (오늘)</span>
+      <span class="pay-hint">이전 결제일</span><span>${due || '-'}</span>
+    </div>
+    <p class="pay-hint" style="margin-top:.7rem">${cycle ? `결제 주기(${PAY_CYCLE_LABEL[cycle]})에 맞춰 다음 결제일을 <strong>${next}</strong>로 제안했습니다. 다르면 아래에서 고치세요.` : '결제 주기가 미설정입니다. 아래에서 다음 결제일을 직접 정하거나, ✏️ 정보 수정에서 주기를 먼저 넣어 주세요.'}</p>`;
+  const nd = document.getElementById('pay-mark-next');
+  nd.value = next;
+  openModal('pay-mark-modal');
+}
+
+async function confirmMarkPaid() {
+  const s = allStudents.find(x => x.id === pendingPayId);
+  if (!s) return;
+  const nextVal = document.getElementById('pay-mark-next').value || '';
+  const today = todayYmd();
+  const hist = Array.isArray(s.paymentHistory) ? s.paymentHistory.slice() : [];
+  hist.push({ paidAt: today, amount: Number(s.paymentAmount) || 0, duePrev: s.nextPaymentDate || '', dueNext: nextVal, prevLastPaid: s.lastPaidAt || '' });
+  while (hist.length > 40) hist.shift();
+  const upd = { lastPaidAt: today, nextPaymentDate: nextVal, paymentHistory: hist };
+  try {
+    await db.collection('students').doc(s.id).update(upd);
+    Object.assign(s, upd);
+    closeModal('pay-mark-modal');
+    pendingPayId = null;
+    renderPaymentSection();
+    toast(`${s.name} 납부 완료 ✓ 다음 결제일 ${nextVal || '미설정'}`, 'success');
+  } catch (e) {
+    toast('저장 실패: ' + e.message, 'error');
+  }
+}
+
+async function undoLastPayment(id) {
+  const s = allStudents.find(x => x.id === id);
+  if (!s) return;
+  const hist = Array.isArray(s.paymentHistory) ? s.paymentHistory.slice() : [];
+  if (!hist.length) { toast('되돌릴 납부 기록이 없습니다', 'error'); return; }
+  const last = hist.pop();
+  const msg = `마지막 납부 처리를 취소할까요?\n\n${last.paidAt} 납부 처리 → 다음 결제일을 ${last.duePrev || '미설정'}로 되돌립니다.`;
+  if (!confirm(msg)) return;
+  const upd = {
+    nextPaymentDate: last.duePrev || '',
+    lastPaidAt: (last.prevLastPaid !== undefined && last.prevLastPaid !== null)
+      ? last.prevLastPaid
+      : (hist.length ? (hist[hist.length - 1].paidAt || '') : ''),
+    paymentHistory: hist
+  };
+  try {
+    await db.collection('students').doc(s.id).update(upd);
+    Object.assign(s, upd);
+    renderPaymentSection();
+    toast('납부 처리를 되돌렸습니다', 'success');
+  } catch (e) {
+    toast('되돌리기 실패: ' + e.message, 'error');
+  }
+}
+
+// ── 학생 모달: 결제 입력 보조
+function fmtAmountInput(el) {
+  const digits = (el.value || '').replace(/[^0-9]/g, '');
+  el.value = digits ? Number(digits).toLocaleString('ko-KR') : '';
+}
+function amountDigits() {
+  const el = document.getElementById('student-payamount-input');
+  return (el && el.value ? el.value : '').replace(/[^0-9]/g, '');
+}
+function onPayCycleChange() {
+  const cyc = document.getElementById('student-paycycle-input').value;
+  const amtEl = document.getElementById('student-payamount-input');
+  const digits = amountDigits();
+  // 금액이 비었거나 기본 금액(26만/45만)일 때만 새 기본값으로 바꿈 — 직접 넣은 금액은 유지
+  const isDefault = digits === '' || digits === '260000' || digits === '450000';
+  if (isDefault && (cyc === '1' || cyc === '3')) amtEl.value = PAY_DEFAULT_AMOUNT[cyc].toLocaleString('ko-KR');
+  autoSuggestNextPay();
+}
+function onPayDayChange() { autoSuggestNextPay(); }
+function onPayDateManual() { payDateAuto = ''; }
+function autoSuggestNextPay() {
+  const cyc = document.getElementById('student-paycycle-input').value;
+  const day = parseInt(document.getElementById('student-payday-input').value, 10);
+  const nd = document.getElementById('student-nextpay-input');
+  if (!nd) return;
+  if (!(cyc === '1' || cyc === '3') || !day) return;
+  const cur = nd.value;
+  if (cur && cur !== payDateAuto) return; // 직접 고른 날짜는 건드리지 않음
+  const sug = nearestPayDate(day);
+  if (sug) { nd.value = ymdOf(sug); payDateAuto = nd.value; }
+}
+function payFieldsHtml(s) {
+  const cycle = payCycleOf(s);
+  const st = payStatusOf(s);
+  const hist = Array.isArray(s.paymentHistory) ? s.paymentHistory.slice(-3).reverse() : [];
+  return `<div style="margin-top:1rem;padding:.85rem .9rem;background:var(--bg);border-radius:8px">
+    <div style="font-weight:700;font-size:.9rem;margin-bottom:.5rem">💳 결제 정보</div>
+    <div class="student-info-grid">
+      <div><div class="info-label">결제 주기</div><div class="info-val">${cycle ? PAY_CYCLE_LABEL[cycle] : '-'}</div></div>
+      <div><div class="info-label">결제 금액</div><div class="info-val">${s.paymentAmount ? fmtWon(s.paymentAmount) + '원' : '-'}</div></div>
+      <div><div class="info-label">매월 납부일</div><div class="info-val">${s.paymentDay ? s.paymentDay + '일' : '-'}</div></div>
+      <div><div class="info-label">다음 결제일</div><div class="info-val">${s.nextPaymentDate || '-'} ${s.nextPaymentDate ? `<span class="pay-badge ${st.key}">${st.label}</span>` : ''}</div></div>
+      <div><div class="info-label">최근 납부일</div><div class="info-val">${s.lastPaidAt || '-'}</div></div>
+      <div><div class="info-label">최근 문자</div><div class="info-val">${s.lastSmsSentAt ? fmtDateTimeShort(s.lastSmsSentAt) : '-'}</div></div>
+    </div>
+    ${hist.length ? `<div style="margin-top:.6rem;font-size:.78rem;color:var(--text-dim)">최근 납부: ${hist.map(h => `${h.paidAt}${h.amount ? ' ' + fmtWon(h.amount) + '원' : ''}`).join(' · ')}</div>` : ''}
+  </div>`;
 }
 
 // ── 시간표
